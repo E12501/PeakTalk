@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Lorax, activeProfileOf, isHeating, secondsRemaining } from "../../rigkit";
-import { parseVoiceCommand } from "../../../netlify/functions/_lib/sommelier.mjs";
+import { Lorax, isHeating, secondsRemaining } from "../../rigkit";
+import { parseVoiceCommand } from "../../../netlify/functions/_lib/dabMan.mjs";
 import { remoteClient, useRemoteClient } from "../../remote/remoteClient";
 import { formatCode, type RemoteProfile } from "../../remote/remoteLink";
 import { useRemoteHost } from "../../remote/remoteHost";
@@ -55,7 +55,7 @@ export function VoiceScreen() {
     {
       id: "welcome",
       role: "ai",
-      text: "Hey! Ask me for a concentrate temp ('what temp for live rosin?'), say 'start 505 for 50s', or check battery & status.",
+      text: "Hello, Dab Man here! Tell me what concentrate you're smoking for a suggestion, say 'start live rosin', or drop a temp like '505 for 50s'.",
     },
   ]);
 
@@ -91,11 +91,7 @@ export function VoiceScreen() {
     }
     if (state.operatingState === Lorax.OperatingState.active && !announcedReadyRef.current) {
       announcedReadyRef.current = true;
-      const target = state.commandedFahrenheit ?? activeProfileOf(state).fahrenheit;
-      const rem = secondsRemaining(state);
-      const tStr = target !== undefined ? `${formatTemp(target, s.units)}°${s.units}` : "target";
-      const rStr = rem !== undefined ? ` ${Math.round(rem)} seconds left.` : "";
-      addAi(`Peak Pro reached ${tStr}! Ready to hit.${rStr}`);
+      addAi("Cheers! Your dab has reached temperature. Is there anything else you need?");
     }
   }, [snap.peakPro?.state.operatingState, readyAlerts]);
 
@@ -296,7 +292,7 @@ export function VoiceScreen() {
 
   return (
     <>
-      <TopNav title="Voice & Glasses" subtitle="Hands-free Sommelier & Phone Line" backTo="/" />
+      <TopNav title="Voice & Glasses" subtitle="The Dab Man & Phone Line" backTo="/" />
       <Page>
         {/* Status / Rig target */}
         <Deck className="flex items-center justify-between gap-3">
@@ -398,7 +394,7 @@ export function VoiceScreen() {
           >
             <input
               type="text"
-              placeholder="Ask Sommelier or say a command…"
+              placeholder="Ask The Dab Man or say a command…"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               className="raised flex-1 min-w-0 rounded-xl px-3.5 py-2.5 text-[14px] text-ink bg-[#2c3340]"

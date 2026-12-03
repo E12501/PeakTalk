@@ -15,7 +15,7 @@ import {
 } from "../../remote/remoteLink";
 import { parseProfileShare, profileAppUrl, profileShareUrl } from "../../app/customProfiles";
 import { SessionCoach } from "../../app/sessionHistory";
-import { checkPinInText, parseVoiceCommand } from "../../../netlify/functions/_lib/sommelier.mjs";
+import { checkPinInText, parseVoiceCommand } from "../../../netlify/functions/_lib/dabMan.mjs";
 import { signState, verifyState } from "../../../netlify/functions/_lib/ntfyRemote.mjs";
 
 describe("PeakTalk Remote link compatibility", () => {
@@ -97,7 +97,7 @@ describe("PeakTalk custom profile sharing & coach", () => {
     ).toContain("Cooling down");
   });
 
-  it("parses voice commands, dab sommelier advice, PINs, and stateless session tokens", () => {
+  it("parses voice commands, Dab Man concentrate advice, PINs, and stateless session tokens", () => {
     expect(parseVoiceCommand("heat to 505 for 50 seconds")).toMatchObject({
       kind: "startTemp",
       fahrenheit: 505,

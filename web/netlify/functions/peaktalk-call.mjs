@@ -1,5 +1,7 @@
 import { sendRemoteCommand, signState, verifyState } from "./_lib/ntfyRemote.mjs";
-import { checkPinInText, interpretVoiceInput } from "./_lib/sommelier.mjs";
+import { checkPinInText, interpretVoiceInput } from "./_lib/dabMan.mjs";
+
+const VOICE = "Polly.Matthew-Neural";
 
 function escapeXml(str) {
   return String(str || "")
@@ -17,14 +19,16 @@ function twiml(inner) {
   });
 }
 
-function gatherTwiml({ actionUrl, sayText, timeout = 5, finishOnKey = "" }) {
+function gatherTwiml({ actionUrl, sayText, timeout = 6, silent = false }) {
+  const sayBlock = !silent && sayText ? `<Say voice="${VOICE}">${escapeXml(sayText)}</Say>` : "";
+  const fallback = silent
+    ? `<Redirect method="POST">${escapeXml(actionUrl)}</Redirect>`
+    : `<Say voice="${VOICE}">Still there, man? Hit me up whenever you're ready. Peace.</Say><Hangup/>`;
   return twiml(
-    `<Gather input="speech dtmf" timeout="${timeout}" speechTimeout="auto" actionOnEmptyResult="true"${
-      finishOnKey ? ` finishOnKey="${finishOnKey}"` : ""
-    } action="${escapeXml(actionUrl)}" method="POST">` +
-      `<Say voice="Polly.Joanna-Neural">${escapeXml(sayText)}</Say>` +
+    `<Gather input="speech dtmf" timeout="${timeout}" speechTimeout="auto" actionOnEmptyResult="true" action="${escapeXml(actionUrl)}" method="POST">` +
+      sayBlock +
       `</Gather>` +
-      `<Say voice="Polly.Joanna-Neural">I didn't catch that. Goodbye.</Say><Hangup/>`,
+      fallback,
   );
 }
 
@@ -60,20 +64,20 @@ function verifyAnyPin(text, env) {
 }
 
 function formatStatusReply(r) {
-  const parts = [];
   if (!r.rigConnected) {
-    return "Your phone answered, but your Peak Pro isn't connected right now.";
+    return "Your phone answered, but your Peak Pro isn't connected right now, man.";
   }
+  const parts = [];
   if (r.heating) {
-    parts.push(`Your Peak Pro is ${r.state.toLowerCase()}`);
+    parts.push(`Your rig is ${r.state.toLowerCase()}`);
     if (r.bowl != null) parts.push(`at ${r.bowl} degrees`);
     if (r.target != null) parts.push(`heading to ${r.target}`);
     if (r.remaining != null) parts.push(`with ${r.remaining} seconds left`);
   } else {
-    parts.push(`Peak Pro is ready`);
+    parts.push("Your Peak Pro is chillin' and ready");
     if (r.bowl != null) parts.push(`at ${r.bowl} degrees`);
   }
-  if (r.battery != null) parts.push(`battery ${r.battery} percent`);
+  if (r.battery != null) parts.push(`battery's at ${r.battery} percent`);
   return parts.join(", ") + ".";
 }
 
@@ -99,7 +103,7 @@ export default async (req) => {
   const env = getEnv();
   const pairingCode = env.PEAKTALK_PAIRING_CODE;
   if (!pairingCode) {
-    return twiml(`<Say voice="Polly.Joanna-Neural">PeakTalk pairing code is not configured yet.</Say><Hangup/>`);
+    return twiml(`<Say voice="${VOICE}">Hey, Dab Man here, looks like your PeakTalk pairing code isn't set up in Netlify yet.</Say><Hangup/>`);
   }
 
   const reqUrl = new URL(req.url);
@@ -113,13 +117,12 @@ export default async (req) => {
   const stateToken = reqUrl.searchParams.get("state");
 
   if (!isCallerAllowed(from, env)) {
-    return twiml(`<Say voice="Polly.Joanna-Neural">Sorry, this number is not authorized for PeakTalk.</Say><Hangup/>`);
+    return twiml(`<Say voice="${VOICE}">Sorry dude, this number isn't on the list for PeakTalk.</Say><Hangup/>`);
   }
 
-  // If neither caller allowlist nor PIN is configured, refuse heating safety gap
   if (!String(env.ALLOWED_CALLERS || "").trim() && !hasPinConfigured(env)) {
     return twiml(
-      `<Say voice="Polly.Joanna-Neural">For safety, set ALLOWED_CALLERS or VOICE_PIN in Netlify before calling PeakTalk.</Say><Hangup/>`,
+      `<Say voice="${VOICE}">Quick safety check: set ALLOWED_CALLERS or VOICE_PIN in Netlify before calling Dab Man.</Say><Hangup/>`,
     );
   }
 
@@ -133,6 +136,7 @@ export default async (req) => {
           pendingCmd: null,
           pendingLabel: null,
           watching: false,
+          watchCount: 0,
           exp: nowSec + 600,
         };
 
@@ -141,69 +145,69 @@ export default async (req) => {
     return `${baseActionUrl}?state=${encodeURIComponent(token)}`;
   };
 
-  // First ring (no speech/digits and no prior state)
+  // Initial greeting when call connects
   if (!prior && !speech && !digits) {
-    let intro = "PeakTalk ready.";
-    try {
-      const status = await sendRemoteCommand(pairingCode, "status", 3800);
-      intro = formatStatusReply(status);
-    } catch {
-      intro = "PeakTalk line open, waiting on your host phone.";
-    }
-
     if (!session.authed) {
       return gatherTwiml({
         actionUrl: makeAction(session),
-        sayText: `${intro} Say your PIN or passphrase to unlock controls.`,
+        sayText: "Hello, Dab Man here. Ready for your pin phrase whenever you are.",
       });
     }
     return gatherTwiml({
       actionUrl: makeAction(session),
-      sayText: `${intro} Tell me what profile, concentrate, or temperature you want.`,
+      sayText: "Hello, Dab Man here. What are we smoking on today, or ask me for a concentrate suggestion.",
     });
   }
 
-  const rawInput = speech || (digits === "1" ? "confirm" : digits === "2" ? "cancel" : digits === "*" ? "stop" : digits === "#" ? "status" : digits);
+  const rawInput =
+    speech ||
+    (digits === "1" ? "confirm" : digits === "2" ? "cancel" : digits === "*" ? "stop" : digits === "#" ? "status" : digits);
 
-  // Live Ready Countdown polling while waiting on the line
+  // Silent wait while heating: no intermediate temp announcements, only announce when target temp is reached
   if (session.watching && !rawInput) {
+    const nextCount = (session.watchCount || 0) + 1;
     try {
       const status = await sendRemoteCommand(pairingCode, "status", 3800);
       if (!status.heating) {
         return gatherTwiml({
-          actionUrl: makeAction({ ...session, watching: false }),
-          sayText: "Your session has finished. Say another command or hang up.",
+          actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
+          sayText: "Session's all wrapped up, man. Anything else you need?",
         });
       }
       const atTemp = status.target != null && status.bowl != null && status.bowl >= status.target - 8;
       if (atTemp || status.state === "Active") {
-        const rem = status.remaining != null ? ` ${status.remaining} seconds remaining.` : "";
         return gatherTwiml({
-          actionUrl: makeAction({ ...session, watching: false }),
-          sayText: `${status.bowl ?? status.target} degrees reached! Ready to hit.${rem} Say boost, stop, or hang up.`,
+          actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
+          sayText: "Cheers! Your dab has reached temperature. Is there anything else you need?",
+        });
+      }
+      if (nextCount >= 20) {
+        return gatherTwiml({
+          actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
+          sayText: "Still warming up over here. Say status to check in, or hang up whenever you're ready.",
         });
       }
       return gatherTwiml({
-        actionUrl: makeAction(session),
-        sayText: `At ${status.bowl ?? "..."} degrees, heating toward ${status.target ?? "target"}.`,
-        timeout: 5,
+        actionUrl: makeAction({ ...session, watchCount: nextCount }),
+        silent: true,
+        timeout: 4,
       });
     } catch {
       return gatherTwiml({
-        actionUrl: makeAction({ ...session, watching: false }),
-        sayText: "Couldn't reach the host just now. Say status to try again.",
+        actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
+        sayText: "Lost touch with your phone for a sec. Say status to check back in.",
       });
     }
   }
 
-  // PIN verification if needed
+  // PIN verification
   let utterance = rawInput;
   if (!session.authed) {
     const pinCheck = verifyAnyPin(rawInput, env);
     if (!pinCheck.matched) {
       return gatherTwiml({
         actionUrl: makeAction(session),
-        sayText: "That PIN didn't match. Try saying your passphrase again.",
+        sayText: "Hmm, that pin didn't match, man. Try saying your pin phrase one more time.",
       });
     }
     session.authed = true;
@@ -211,16 +215,16 @@ export default async (req) => {
     if (!utterance) {
       return gatherTwiml({
         actionUrl: makeAction(session),
-        sayText: "Unlocked. What profile, concentrate, or temperature would you like?",
+        sayText: "Sweet, you're unlocked. What concentrate are we hitting, or tell me what temp you want.",
       });
     }
   }
 
-  if (/\b(hang up|goodbye|bye|done|thanks|thank you)\b/i.test(utterance)) {
-    return twiml(`<Say voice="Polly.Joanna-Neural">Enjoy your session. Bye!</Say><Hangup/>`);
+  if (/\b(hang up|goodbye|bye|done|thanks|thank you|i'm good|im good|all good|nothing else|nope|that's it|thats it)\b/i.test(utterance) && !session.pendingCmd) {
+    return twiml(`<Say voice="${VOICE}">Cheers man, enjoy the sesh! Catch you later.</Say><Hangup/>`);
   }
 
-  // Fetch host profiles only if needed for matching
+  // Fetch host profiles for matching
   let profiles = [];
   try {
     const st = await sendRemoteCommand(pairingCode, "status", 3200);
@@ -234,29 +238,29 @@ export default async (req) => {
     if (intent.kind === "confirm") {
       try {
         const res = await sendRemoteCommand(pairingCode, session.pendingCmd, 4500);
-        const nextSession = { ...session, pendingCmd: null, pendingLabel: null, watching: res.ok && res.heating };
+        const nextSession = { ...session, pendingCmd: null, pendingLabel: null, watching: res.ok && res.heating, watchCount: 0 };
         if (!res.ok) {
           return gatherTwiml({
             actionUrl: makeAction({ ...nextSession, watching: false }),
-            sayText: `${res.msg} Try another command.`,
+            sayText: `${res.msg} Wanna try something else?`,
           });
         }
         return gatherTwiml({
           actionUrl: makeAction(nextSession),
-          sayText: `${res.msg} Staying on the line for your ready countdown. Say boost, stop, or hang up anytime.`,
-          timeout: 5,
+          sayText: "Firing it up now. Hang tight and I'll let you know when it's ready.",
+          timeout: 4,
         });
       } catch (e) {
         return gatherTwiml({
           actionUrl: makeAction({ ...session, pendingCmd: null, pendingLabel: null }),
-          sayText: e.message || "Couldn't start the rig.",
+          sayText: e.message || "Couldn't reach the rig right now, man.",
         });
       }
     }
     if (intent.kind === "cancel") {
       return gatherTwiml({
         actionUrl: makeAction({ ...session, pendingCmd: null, pendingLabel: null }),
-        sayText: "Okay, cancelled. What else would you like?",
+        sayText: "No worries, cancelled that. What else are you thinking?",
       });
     }
   }
@@ -264,10 +268,10 @@ export default async (req) => {
   switch (intent.kind) {
     case "stop": {
       try {
-        const res = await sendRemoteCommand(pairingCode, "stop", 4000);
+        await sendRemoteCommand(pairingCode, "stop", 4000);
         return gatherTwiml({
-          actionUrl: makeAction({ ...session, watching: false, pendingCmd: null }),
-          sayText: `${res.msg} Anything else?`,
+          actionUrl: makeAction({ ...session, watching: false, watchCount: 0, pendingCmd: null }),
+          sayText: "Stopped the heat, man. Anything else you need?",
         });
       } catch (e) {
         return gatherTwiml({ actionUrl: makeAction(session), sayText: e.message });
@@ -275,10 +279,10 @@ export default async (req) => {
     }
     case "boost": {
       try {
-        const res = await sendRemoteCommand(pairingCode, "boost", 4000);
+        await sendRemoteCommand(pairingCode, "boost", 4000);
         return gatherTwiml({
           actionUrl: makeAction(session),
-          sayText: `${res.msg}`,
+          sayText: "Boosted it up for you. Anything else?",
           timeout: 5,
         });
       } catch (e) {
@@ -290,7 +294,7 @@ export default async (req) => {
       const cmd = `${intent.kind}:${intent.on ? "on" : "off"}`;
       try {
         const res = await sendRemoteCommand(pairingCode, cmd, 4000);
-        return gatherTwiml({ actionUrl: makeAction(session), sayText: `${res.msg} Anything else?` });
+        return gatherTwiml({ actionUrl: makeAction(session), sayText: `${res.msg} Anything else you need?` });
       } catch (e) {
         return gatherTwiml({ actionUrl: makeAction(session), sayText: e.message });
       }
@@ -299,7 +303,7 @@ export default async (req) => {
       try {
         const res = await sendRemoteCommand(pairingCode, "status", 4000);
         return gatherTwiml({
-          actionUrl: makeAction({ ...session, watching: res.heating }),
+          actionUrl: makeAction({ ...session, watching: res.heating, watchCount: 0 }),
           sayText: `${formatStatusReply(res)}`,
         });
       } catch (e) {
@@ -308,8 +312,8 @@ export default async (req) => {
     }
     case "watch": {
       return gatherTwiml({
-        actionUrl: makeAction({ ...session, watching: true }),
-        sayText: "Watching your temperature now.",
+        actionUrl: makeAction({ ...session, watching: true, watchCount: 0 }),
+        sayText: "Cool, I'll hang tight and holler when it hits temp.",
         timeout: 4,
       });
     }
@@ -318,14 +322,14 @@ export default async (req) => {
       const tempText = intent.profile.fahrenheit != null ? ` at ${intent.profile.fahrenheit} degrees` : "";
       return gatherTwiml({
         actionUrl: makeAction({ ...session, pendingCmd: cmd, pendingLabel: intent.profile.name, watching: false }),
-        sayText: `Start ${intent.profile.name}${tempText}? Say confirm or press 1 to heat.`,
+        sayText: `Got ${intent.profile.name}${tempText} queued up. Say confirm or press 1 to fire it up.`,
       });
     }
     case "startTemp": {
       const cmd = `startTemp:${intent.fahrenheit}:${intent.seconds}`;
       return gatherTwiml({
         actionUrl: makeAction({ ...session, pendingCmd: cmd, pendingLabel: intent.label, watching: false }),
-        sayText: `${intent.reason} Say confirm or press 1 to start heating.`,
+        sayText: `${intent.reason} Say confirm or press 1 to fire it up.`,
       });
     }
     case "advice": {
@@ -338,7 +342,7 @@ export default async (req) => {
     default:
       return gatherTwiml({
         actionUrl: makeAction(session),
-        sayText: "You can say start rosin, heat to 505 for 50 seconds, check battery, boost, or stop.",
+        sayText: "Dab Man here — tell me what concentrate you're smoking, ask for a suggestion, or drop a temp like 505 for 50 seconds.",
       });
   }
 };

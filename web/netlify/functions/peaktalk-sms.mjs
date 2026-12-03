@@ -1,5 +1,5 @@
 import { sendRemoteCommand } from "./_lib/ntfyRemote.mjs";
-import { checkPinInText, interpretVoiceInput } from "./_lib/sommelier.mjs";
+import { checkPinInText, interpretVoiceInput } from "./_lib/dabMan.mjs";
 
 function escapeXml(str) {
   return String(str || "")

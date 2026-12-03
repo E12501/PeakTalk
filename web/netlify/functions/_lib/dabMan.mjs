@@ -1,52 +1,52 @@
-const SOMMELIER_PROFILES = [
+const CONCENTRATE_SUGGESTIONS = [
   {
     keywords: ["water hash", "full melt", "bubble hash", "ice wax"],
     fahrenheit: 455,
     seconds: 55,
     label: "Full Melt 455°",
-    reason: "Gentle 455°F keeps delicate full-melt hash from scorching.",
+    reason: "For full melt, keep it super gentle at 455 degrees for 55 seconds so those delicate heads don't scorch.",
   },
   {
     keywords: ["live rosin", "hash rosin", "rosin", "solventless"],
     fahrenheit: 475,
     seconds: 55,
     label: "Rosin 475°",
-    reason: "475°F for 55 seconds preserves solventless rosin terpenes cleanly.",
+    reason: "Rosin's all about the terps, man — 475 degrees for 55 seconds keeps the flavor super clean.",
   },
   {
     keywords: ["live resin", "resin", "sauce", "terp sugar", "sugar"],
     fahrenheit: 495,
     seconds: 50,
     label: "Live Resin 495°",
-    reason: "495°F for 50 seconds balances live resin flavor and vapor density.",
+    reason: "Live resin shines right at 495 degrees for 50 seconds — smooth terps with a nice cloud.",
   },
   {
     keywords: ["badder", "budder", "wax", "batter", "crumble"],
     fahrenheit: 510,
     seconds: 45,
     label: "Badder 510°",
-    reason: "510°F for 45 seconds gives smooth, full vapor for badder and wax.",
+    reason: "Badder and wax hit super smooth at 510 degrees for 45 seconds.",
   },
   {
     keywords: ["diamond", "diamonds", "shatter", "distillate", "thca"],
     fahrenheit: 535,
     seconds: 45,
     label: "Diamonds 535°",
-    reason: "535°F for 45 seconds melts crystalline diamonds thoroughly.",
+    reason: "Diamonds like a little more heat — 535 degrees for 45 seconds melts them down nice and proper.",
   },
   {
     keywords: ["low temp", "flavor", "terp", "terps", "tasty", "light"],
     fahrenheit: 475,
     seconds: 50,
     label: "Flavor 475°",
-    reason: "475°F for 50 seconds maximizes flavor.",
+    reason: "475 degrees for 50 seconds is peak flavor town, man.",
   },
   {
     keywords: ["cloud", "clouds", "heavy", "big hit", "rip", "hot"],
     fahrenheit: 545,
     seconds: 45,
     label: "Clouds 545°",
-    reason: "545°F for 45 seconds delivers thick vapor clouds.",
+    reason: "545 degrees for 45 seconds if you're trying to blow big clouds.",
   },
 ];
 
@@ -59,7 +59,7 @@ export function clampSeconds(s) {
 }
 
 /**
- * Deterministic, zero-cost Dab Sommelier & command parser.
+ * Deterministic, zero-cost Dab Man concentrate & command parser.
  */
 export function parseVoiceCommand(rawText, availableProfiles = []) {
   const text = String(rawText || "").trim();
@@ -150,12 +150,12 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
     }
   }
 
-  // Sommelier matching by concentrate or style
+  // Dab Man concentrate & style matching
   const isQuestionOnly =
     /\b(what|which|recommend|suggest|should i|best temp|advice)\b/.test(lower) &&
     !/^\s*(please\s+)?(start|heat|fire|preheat|pack)\b/.test(lower);
 
-  for (const item of SOMMELIER_PROFILES) {
+  for (const item of CONCENTRATE_SUGGESTIONS) {
     if (item.keywords.some((kw) => lower.includes(kw))) {
       if (isQuestionOnly) {
         return {
@@ -163,7 +163,7 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
           fahrenheit: item.fahrenheit,
           seconds: item.seconds,
           label: item.label,
-          message: `${item.reason} Want me to start heating to ${item.fahrenheit}°F for ${item.seconds} seconds?`,
+          message: `${item.reason} Wanna fire that up? Just say yes or confirm.`,
         };
       }
       return {
@@ -176,6 +176,17 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
     }
   }
 
+  if (/\b(suggest|suggestion|suggestions|recommend|advice|concentrate|what should i)\b/.test(lower)) {
+    return {
+      kind: "advice",
+      fahrenheit: 485,
+      seconds: 50,
+      label: "Chill 485°",
+      message:
+        "Depends what you're dabbing, man — rosin loves 475, live resin hits sweet around 495, and diamonds rip best at 535. Tell me what concentrate you've got, or say yes to run a chill 485 for 50 seconds.",
+    };
+  }
+
   // Generic "start a dab" / "heat up"
   if (/\b(start|dab|heat|preheat|fire up|session|rip)\b/.test(lower)) {
     const fallback = availableProfiles.find((p) => /balanced/i.test(p.name)) ?? availableProfiles[1] ?? availableProfiles[0];
@@ -183,7 +194,7 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
       return {
         kind: "startProfile",
         profile: fallback,
-        reason: `Using your ${fallback.name} profile.`,
+        reason: `Loading up your ${fallback.name} profile.`,
       };
     }
     return {
@@ -191,7 +202,7 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
       fahrenheit: 500,
       seconds: 45,
       label: "Balanced 500°",
-      reason: "Balanced 500°F for 45 seconds.",
+      reason: "Nice balanced 500 degrees for 45 seconds.",
     };
   }
 
@@ -215,10 +226,12 @@ export async function interpretVoiceInput(rawText, availableProfiles = [], env =
     .join(", ");
 
   const systemPrompt =
-    `You are PeakTalk, a Puffco Peak Pro voice assistant. Profiles: [${profileSummary || "High Flavor, Balanced Flavor, Strong Vapor, Most Vapor"}]. ` +
+    `You are "The Dab Man", a super chill, laid-back stoner dude who runs the user's Puffco Peak Pro and loves helping people have a good time. ` +
+    `Keep replies friendly, relaxed, and short (1-2 sentences, spoken aloud over a phone call). ` +
+    `Profiles: [${profileSummary || "High Flavor, Balanced Flavor, Strong Vapor, Most Vapor"}]. ` +
     `Return ONLY valid JSON with one of: ` +
-    `{"kind":"startTemp","fahrenheit":350-630,"seconds":15-180,"reason":"short"} | ` +
-    `{"kind":"advice","fahrenheit":350-630,"seconds":15-180,"message":"short question offering to start"} | ` +
+    `{"kind":"startTemp","fahrenheit":350-630,"seconds":15-180,"reason":"chill short response"} | ` +
+    `{"kind":"advice","fahrenheit":350-630,"seconds":15-180,"message":"chill concentrate suggestion ending by asking if they want to fire it up"} | ` +
     `{"kind":"status"} | {"kind":"boost"} | {"kind":"stop"} | {"kind":"help"}.`;
 
   const controller = new AbortController();
