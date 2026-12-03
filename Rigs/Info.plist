@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Rigs</string>
+	<string>PeakTalk</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -18,12 +18,27 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>org.monklabs.rigs.profile</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>peaktalk</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Rigs connects to your Switch 2 and Peak Pro over Bluetooth to run sessions and show live temperature.</string>
+	<string>PeakTalk connects to your Peak Pro over Bluetooth to start sessions and show live temperature.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>PeakTalk uses the camera only to scan a remote-control pairing QR code.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

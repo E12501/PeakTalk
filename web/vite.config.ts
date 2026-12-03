@@ -3,10 +3,10 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// GitHub Pages serves the site under /<repo>/; set VITE_BASE=/ for other hosts.
+// GitHub Pages workflow sets VITE_BASE=/<repo>/; default to / for Vercel, Netlify, and local preview.
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.1.0") },
-  base: process.env.VITE_BASE ?? "/rigs/",
+  base: process.env.VITE_BASE ?? "/",
   plugins: [
     react(),
     tailwindcss(),

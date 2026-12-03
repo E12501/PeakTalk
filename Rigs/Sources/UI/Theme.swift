@@ -8,7 +8,7 @@ enum Theme {
     static let hairline = Color.white.opacity(0.08)
     static let text = Color(red: 0.933, green: 0.941, blue: 0.953)         // #EEF0F3
     static let dim = Color(red: 0.604, green: 0.639, blue: 0.698)          // #9AA3B2
-    static let ember = Color(red: 0.910, green: 0.463, blue: 0.169)        // #E8762B
+    static let ember = Color(red: 0.545, green: 0.361, blue: 0.965)        // #8B5CF6
 
     /// Color for a temperature. Cold is slate; the ramp runs rust → ember →
     /// amber → white-hot across the dabbing range.
@@ -126,6 +126,31 @@ struct SessionButton: View {
         .background(heating ? Theme.raised : Theme.ember, in: Capsule())
         .overlay(Capsule().stroke(heating ? Theme.ember.opacity(0.6) : .clear, lineWidth: 1.5))
         .accessibilityLabel(heating ? "Stop session" : idleTitle)
+    }
+}
+
+struct SessionCoachCard: View {
+    let title: LocalizedStringKey
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(Theme.ember)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.text)
+                Text(message)
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

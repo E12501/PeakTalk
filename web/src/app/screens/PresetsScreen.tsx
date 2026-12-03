@@ -1,58 +1,66 @@
-import { Switch2 } from "../../rigkit";
 import { formatTemp, useSettings } from "../settings";
-import { useRigs } from "../store";
-import { ChevronRight, Glass, ProfileGlyph, Screen, SectionLabel } from "../ui";
+import { store, useRigs } from "../store";
+import { ChevronRight, Deck, Page, TopNav } from "../ui";
 
 export function PresetsScreen() {
   const snap = useRigs();
   const s = useSettings();
-  const sw = snap.switch2;
-  const pp = snap.peakPro;
+  const slot = snap.peakPro;
 
   return (
-    <Screen title="Presets" subtitle={sw ? "The five buttons on the Switch 2" : "Connect a rig to edit its presets"}>
-      {sw && (
-        <Glass className="overflow-hidden">
-          {sw.state.presets.slice(1).map((p, i, arr) => {
-            const active = p.index === (sw.state.status?.activePreset ?? sw.state.activePreset);
-            return (
-              <a key={p.index} href={`#/presets/s${p.index}`} className={`flex items-center gap-3.5 px-[18px] py-4 no-underline text-ink ${active ? "glass-strong" : ""} ${i < arr.length - 1 ? "border-b" : ""}`} style={{ borderColor: "rgba(127,127,127,0.18)" }}>
-                <span className="rounded-face text-[30px] font-extrabold tnum w-[72px]">{p.fahrenheit !== undefined ? `${formatTemp(p.fahrenheit, s.units)}°` : "—"}</span>
-                <span className="flex flex-col gap-0.5 flex-1 min-w-0">
-                  <span className="text-[16px] font-semibold flex items-center gap-2">{Switch2.profileName(p.profile) || "Profile"}{active && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full glass-strong">Active</span>}</span>
-                  <span className="text-[13px] font-medium text-ink-2">{p.holdSeconds ?? "—"} s hold</span>
-                </span>
-                <span className="text-ink/70"><ProfileGlyph code={p.profile} /></span>
-                <span className="text-ink/45"><ChevronRight /></span>
-              </a>
-            );
-          })}
-        </Glass>
-      )}
-
-      {pp && (
-        <>
-          <SectionLabel>Peak Pro</SectionLabel>
-          <Glass className="overflow-hidden">
-            {pp.state.profiles.map((p, i, arr) => {
-              const active = p.slot === pp.state.activeProfile;
+    <>
+      <TopNav title="Device Profiles" subtitle="Peak Pro slots 1–4" backTo="/" />
+      <Page>
+        {!slot ? (
+          <Deck>
+            <p className="text-[14px] text-ink-2">Connect your Peak Pro first to view or edit its built-in slots.</p>
+          </Deck>
+        ) : (
+          <Deck className="p-0 overflow-hidden">
+            {store.visibleProfiles().map((p, i, arr) => {
+              const active = !snap.activeCustom && p.slot === slot.state.activeProfile;
               return (
-                <a key={p.slot} href={`#/presets/p${p.slot}`} className={`flex items-center gap-3.5 px-[18px] py-4 no-underline text-ink ${active ? "glass-strong" : ""} ${i < arr.length - 1 ? "border-b" : ""}`} style={{ borderColor: "rgba(127,127,127,0.18)" }}>
-                  <span className="rounded-face text-[30px] font-extrabold tnum w-[72px]">{p.fahrenheit !== undefined ? `${formatTemp(p.fahrenheit, s.units)}°` : "—"}</span>
-                  <span className="flex flex-col gap-0.5 flex-1 min-w-0">
-                    <span className="text-[16px] font-semibold flex items-center gap-2">{p.name || `Profile ${p.slot + 1}`}{active && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full glass-strong">Active</span>}</span>
-                    <span className="text-[13px] font-medium text-ink-2">{p.seconds !== undefined ? `${Math.round(p.seconds)} s` : "—"}{p.boostFahrenheit !== undefined ? ` · boost +${Math.round(p.boostFahrenheit - 32) > 0 ? Math.round(((p.boostFahrenheit - 32) * 5) / 9) : 0}°C` : ""}</span>
+                <a
+                  key={p.slot}
+                  href={`#/presets/p${p.slot}`}
+                  className={`flex items-center gap-3.5 px-4 py-4 no-underline text-ink hover:bg-white/[0.03] ${i < arr.length - 1 ? "border-b" : ""}`}
+                  style={{ borderColor: "var(--hairline)" }}
+                >
+                  <span className="rounded-face text-[28px] font-extrabold tnum w-[70px]">
+                    {p.fahrenheit !== undefined ? `${formatTemp(p.fahrenheit, s.units)}°` : "—"}
                   </span>
-                  {p.color && <span className="w-4 h-4 rounded-full shrink-0" style={{ background: `rgb(${p.color.red} ${p.color.green} ${p.color.blue})` }} aria-hidden="true" />}
-                  <span className="text-ink/45"><ChevronRight /></span>
+                  <span className="flex flex-col gap-0.5 flex-1 min-w-0">
+                    <span className="text-[16px] font-semibold flex items-center gap-2">
+                      {p.name || `Profile ${p.slot + 1}`}
+                      {active && (
+                        <span
+                          className="text-[11px] font-bold px-2 py-0.5 rounded-full text-[#1b2029]"
+                          style={{ background: "var(--ember)" }}
+                        >
+                          Active
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[13px] font-medium text-ink-2">
+                      {p.seconds !== undefined ? `${Math.round(p.seconds)} s` : "—"}
+                    </span>
+                  </span>
+                  {p.color && (
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 border border-white/20"
+                      style={{ background: `rgb(${p.color.red} ${p.color.green} ${p.color.blue})` }}
+                    />
+                  )}
+                  <span className="text-ink-2"><ChevronRight /></span>
                 </a>
               );
             })}
-          </Glass>
-        </>
-      )}
-
-      <p className="mt-5 px-1.5 text-[12px] font-medium text-ink-3 leading-relaxed">Changes are written to the rig as you save them, so the buttons on the device match the app.</p>
-    </Screen>
+          </Deck>
+        )}
+        <p className="text-[12px] text-ink-2 px-1">
+          Changes are written directly to your Peak Pro so the physical button matches.
+        </p>
+      </Page>
+    </>
   );
 }

@@ -5,6 +5,7 @@ import Foundation
 ///
 /// `updates` is a single-consumer stream: read it from one place.
 public actor PeakProDevice {
+    public static let maximumSafeFahrenheit = 630.0
     private let transport: any BLETransport
 
     public private(set) var state = PeakPro.State()
@@ -241,10 +242,36 @@ public actor PeakProDevice {
         publish()
     }
 
+    /// Selects a profile using the same temperature-selection gesture as the
+    /// device button, which wakes the LEDs and previews the profile's saved color.
+    public func selectProfileWithLightPreview(_ slot: Int) async throws {
+        guard (0...3).contains(slot) else { throw RigKitError.invalidValue("profile \(slot)") }
+        // The Peak Pro advances one slot when temperature-selection begins,
+        // just like a physical button press. Position it one slot behind so
+        // that built-in step lands on the profile the person selected.
+        let precedingSlot = (slot + 3) % 4
+        try await setActiveProfile(precedingSlot)
+        try await mode(.temperatureSelectBegin)
+        do {
+            try await Task.sleep(for: .milliseconds(150))
+            try await mode(.temperatureSelectStop)
+            // Confirm the requested slot after the preview. This doesn't retrigger
+            // the LEDs, but it keeps both the device and PeakTalk's selection
+            // indicator aligned on firmware that reports the temporary slot.
+            try await setActiveProfile(slot)
+        } catch {
+            try? await mode(.temperatureSelectStop)
+            throw error
+        }
+    }
+
     // MARK: Profiles
 
     public func setProfileTemperature(slot: Int, fahrenheit: Double) async throws {
         guard (0...3).contains(slot) else { throw RigKitError.invalidValue("profile \(slot)") }
+        guard (300...Self.maximumSafeFahrenheit).contains(fahrenheit) else {
+            throw RigKitError.invalidValue("profile temperature \(fahrenheit)°F")
+        }
         let c = Temperature.celsius(fromFahrenheit: fahrenheit)
         try await write(Lorax.Path.profileTemperature(slot), Lorax.Codec.encodeCelsius(c))
         state.profiles[slot].fahrenheit = fahrenheit
@@ -264,13 +291,6 @@ public actor PeakProDevice {
         guard (0...3).contains(slot) else { throw RigKitError.invalidValue("profile \(slot)") }
         try await write(Lorax.Path.profileName(slot), Data(name.utf8.prefix(32)))
         state.profiles[slot].name = name
-        publish()
-    }
-
-    public func setProfileColor(slot: Int, _ color: Lorax.Color) async throws {
-        guard (0...3).contains(slot) else { throw RigKitError.invalidValue("profile \(slot)") }
-        try await write(Lorax.Path.profileColor(slot), color.encoded)
-        state.profiles[slot].color = color
         publish()
     }
 

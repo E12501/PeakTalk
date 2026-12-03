@@ -1,30 +1,45 @@
 import { useSyncExternalStore } from "react";
 
-/** Hash routes so the browser back button works inside Bluefy and Chrome. */
 export type Route =
   | { name: "session" }
+  | { name: "remote"; mode?: "host" | "client" }
+  | { name: "voice" }
+  | { name: "history"; id?: string }
   | { name: "presets" }
-  /** `id` is s1–s5 for the Switch 2's presets, p0–p3 for Peak Pro profiles. */
-  | { name: "preset"; id: string }
+  | { name: "preset"; slot: number }
   | { name: "lights" }
-  | { name: "history" }
-  | { name: "appearance" }
-  | { name: "connect" };
+  | { name: "settings" };
 
 function parse(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const clean = hash.replace(/^#\/?/, "");
+  const [pathPart] = clean.split("?");
+  const parts = (pathPart ?? "").split("/").filter(Boolean);
   switch (parts[0]) {
-    case "presets": return parts[1] ? { name: "preset", id: parts[1] } : { name: "presets" };
-    case "lights": return { name: "lights" };
-    case "history": return { name: "history" };
-    case "appearance": return { name: "appearance" };
-    case "connect": return { name: "connect" };
-    default: return { name: "session" };
+    case "remote":
+      return { name: "remote", mode: parts[1] === "host" ? "host" : parts[1] === "client" ? "client" : undefined };
+    case "voice":
+      return { name: "voice" };
+    case "history":
+      return { name: "history", id: parts[1] };
+    case "presets":
+      if (parts[1] !== undefined) {
+        const n = Number(parts[1].replace(/^p/, ""));
+        if (Number.isInteger(n) && n >= 0 && n <= 3) return { name: "preset", slot: n };
+      }
+      return { name: "presets" };
+    case "lights":
+      return { name: "lights" };
+    case "settings":
+    case "appearance":
+      return { name: "settings" };
+    default:
+      return { name: "session" };
   }
 }
 
 const listeners = new Set<() => void>();
 let current = parse(typeof location !== "undefined" ? location.hash : "");
+
 if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => {
     current = parse(location.hash);
@@ -35,6 +50,7 @@ if (typeof window !== "undefined") {
 export const navigate = (path: string) => {
   location.hash = path.startsWith("#") ? path : `#/${path.replace(/^\//, "")}`;
 };
+
 export const back = () => (history.length > 1 ? history.back() : navigate("/"));
 
 export const useRoute = () =>

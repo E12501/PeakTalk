@@ -162,7 +162,7 @@ public enum Lorax {
         }
     }
 
-    /// Only start, abort, and boost are used; the rest are listed for decoding.
+    /// Commands used for power, profile preview, and heat-cycle control.
     public enum ModeCommand: UInt8, Sendable {
         case masterOff = 0, sleep = 1, idle = 2
         case temperatureSelectBegin = 3, temperatureSelectStop = 4
@@ -209,6 +209,7 @@ public enum Lorax {
         }
         /// Puffco's built-in animations ignore the RGB bytes.
         public static let disco = Data([255, 255, 0, 0, 1, 0, 0, 0])
+
         public static let pulsing = Data([255, 255, 0, 0, 5, 0, 0, 0])
         public static let rotating = Data([255, 255, 0, 0, 21, 0, 0, 0])
     }

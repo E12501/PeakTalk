@@ -274,6 +274,22 @@ export class PeakProDevice {
     this.patch({ activeProfile: slot });
   }
 
+  /** Selects a profile using the device's button gesture so the LEDs wake and preview its color. */
+  async selectProfileWithLightPreview(slot: number) {
+    this.checkSlot(slot);
+    const precedingSlot = (slot + 3) % 4;
+    await this.setActiveProfile(precedingSlot);
+    await this.mode(ModeCommand.temperatureSelectBegin);
+    try {
+      await sleep(150);
+      await this.mode(ModeCommand.temperatureSelectStop);
+      await this.setActiveProfile(slot);
+    } catch (e) {
+      try { await this.mode(ModeCommand.temperatureSelectStop); } catch { /* ignore */ }
+      throw e;
+    }
+  }
+
   // ---- Profiles -------------------------------------------------------------
 
   private patchProfile(slot: number, p: Partial<Profile>) {

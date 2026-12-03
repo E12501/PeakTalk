@@ -1,46 +1,24 @@
 @import "tailwindcss";
 
-/*
-  Liquid-glass theme. Everything the user can change arrives as a CSS variable
-  on :root (set by settings.ts): wallpaper colors, frost, glow, and appearance.
-*/
 :root {
-  --wp-a: #ff7a1a;
-  --wp-b: #1d4a8a;
-  --wp-c: #3a2a7a;
-  --glow: 0.5;      /* wallpaper intensity 0..1 */
-  --frost: 24px;    /* glass blur */
-
-  --bg: #0a0d16;
-  --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.62);
-  --ink-3: rgba(255, 255, 255, 0.4);
-  --glass: rgba(255, 255, 255, 0.1);
-  --glass-strong: rgba(255, 255, 255, 0.26);
-  --glass-border: rgba(255, 255, 255, 0.28);
-  --glass-hi: rgba(255, 255, 255, 0.45);
-  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  --prominent-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.14));
-  --prominent-ink: #ffffff;
-  --track: rgba(255, 255, 255, 0.22);
-  --fill: #ffffff;
+  --bg: #1b2029;
+  --surface: #242a35;
+  --raised: #2c3340;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --ink: #eef0f3;
+  --ink-2: #9aa3b2;
+  --ink-3: rgba(154, 163, 178, 0.65);
+  --ember: #8b5cf6;
+  --ember-soft: rgba(139, 92, 246, 0.22);
   --ok: #34c759;
-}
+  --track: #2c3340;
+  --fill: #8b5cf6;
 
-:root[data-appearance="light"] {
-  --bg: #e8ecf3;
-  --ink: #0d1220;
-  --ink-2: rgba(13, 18, 32, 0.62);
-  --ink-3: rgba(13, 18, 32, 0.4);
-  --glass: rgba(255, 255, 255, 0.45);
-  --glass-strong: rgba(255, 255, 255, 0.9);
-  --glass-border: rgba(255, 255, 255, 0.85);
-  --glass-hi: rgba(255, 255, 255, 0.95);
-  --glass-shadow: 0 10px 30px rgba(13, 18, 32, 0.12);
-  --prominent-bg: #0d1220;
-  --prominent-ink: #ffffff;
-  --track: rgba(13, 18, 32, 0.12);
-  --fill: #0d1220;
+  --wp-a: #8b5cf6;
+  --wp-b: #1d2f4a;
+  --wp-c: #2a1d4a;
+  --glow: 0.35;
+  --frost: 22px;
 }
 
 @theme {
@@ -52,9 +30,8 @@
 }
 
 html { color-scheme: dark; }
-:root[data-appearance="light"] { color-scheme: light; }
-
 html, body { height: 100%; }
+
 body {
   margin: 0;
   background: var(--bg);
@@ -68,48 +45,64 @@ body {
 .tnum { font-variant-numeric: tabular-nums; }
 .rounded-face { font-family: var(--font-rounded); }
 
-/* ---- Wallpaper ---------------------------------------------------------- */
-.wallpaper { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; background: var(--bg); }
-.blob { position: absolute; border-radius: 50%; filter: blur(80px); opacity: var(--glow); transition: background 600ms ease, opacity 300ms ease; }
-.blob-a { left: -20vw; top: 10vh; width: 110vw; height: 110vw; max-width: 520px; max-height: 520px; background: var(--wp-a); }
-.blob-b { right: -35vw; bottom: 6vh; width: 100vw; height: 100vw; max-width: 460px; max-height: 460px; background: var(--wp-b); }
-.blob-c { left: 15vw; bottom: -20vh; width: 80vw; height: 80vw; max-width: 380px; max-height: 380px; background: var(--wp-c); opacity: calc(var(--glow) * 0.8); }
-@media (min-width: 768px) {
-  .blob-a { left: 10vw; }
-  .blob-b { right: 8vw; }
+.deck {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
 }
 
-/* ---- Glass -------------------------------------------------------------- */
-.glass {
-  background: var(--glass);
-  border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 rgba(0, 0, 0, 0.12), var(--glass-shadow);
-  backdrop-filter: blur(var(--frost)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--frost)) saturate(180%);
+.raised {
+  background: var(--raised);
+  border: 1px solid var(--hairline);
 }
-.glass-strong {
-  background: var(--glass-strong);
-  border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-hi), 0 4px 14px rgba(0, 0, 0, 0.2);
-}
-.glass-prominent {
-  background: var(--prominent-bg);
-  color: var(--prominent-ink);
-  border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 rgba(0, 0, 0, 0.15), var(--glass-shadow);
-  backdrop-filter: blur(var(--frost)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--frost)) saturate(180%);
-}
-:root[data-appearance="light"] .glass-prominent { border-color: transparent; box-shadow: 0 10px 30px rgba(13, 18, 32, 0.3); }
+
+.wallpaper { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; background: var(--bg); }
+.blob { position: absolute; border-radius: 50%; filter: blur(95px); opacity: var(--glow); transition: background 600ms ease, opacity 300ms ease; }
+.blob-a { left: -20vw; top: 8vh; width: 90vw; height: 90vw; max-width: 460px; max-height: 460px; background: var(--wp-a); }
+.blob-b { right: -30vw; bottom: 6vh; width: 85vw; height: 85vw; max-width: 420px; max-height: 420px; background: var(--wp-b); }
 
 .pressable { transition: transform 120ms ease, opacity 120ms ease; }
-.pressable:active { transform: scale(0.96); }
+.pressable:active { transform: scale(0.97); }
 .pressable:disabled { opacity: 0.45; }
 
-input[type="range"] { accent-color: var(--fill); height: 32px; width: 100%; }
-
-@media (prefers-reduced-motion: reduce) {
-  .blob, .pressable { transition: none; }
+/* Session edge glow */
+.edge-glow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  border-radius: 28px;
+  box-shadow: inset 0 0 42px 8px rgba(255, 69, 4, 0);
+  transition: box-shadow 550ms ease-in-out;
+}
+.edge-glow.preheat {
+  box-shadow:
+    inset 0 0 18px 3px rgba(255, 69, 4, 0.8),
+    inset 0 0 60px 14px rgba(255, 69, 4, 0.36);
+}
+.edge-glow.ready {
+  animation: edgePulse 1.1s ease-in-out 2;
+}
+@keyframes edgePulse {
+  0%, 100% {
+    box-shadow:
+      inset 0 0 16px 2px rgba(255, 69, 4, 0.45),
+      inset 0 0 54px 12px rgba(255, 69, 4, 0.2);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 26px 5px rgba(255, 69, 4, 1),
+      inset 0 0 80px 22px rgba(255, 69, 4, 0.48);
+  }
 }
 
-button:focus-visible, a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+input[type="range"] { accent-color: var(--ember); height: 28px; width: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .blob, .pressable, .edge-glow { transition: none; animation: none; }
+}
+
+button:focus-visible, a:focus-visible, input:focus-visible {
+  outline: 2px solid var(--ember);
+  outline-offset: 2px;
+}

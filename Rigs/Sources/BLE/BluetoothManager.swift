@@ -4,28 +4,19 @@ import Observation
 import RigKit
 
 enum RigKind: String, Codable, Sendable {
-    case switch2, peakPro
+    case peakPro
 
     var displayName: String {
-        switch self {
-        case .switch2: "Switch 2"
-        case .peakPro: "Peak Pro"
-        }
+        "Peak Pro"
     }
 
     /// Services the device advertises; used as the scan filter.
     var advertisedServices: [UUID] {
-        switch self {
-        case .switch2: [Switch2.UUIDs.controlService]
-        case .peakPro: [Lorax.UUIDs.legacyService, Lorax.UUIDs.service]
-        }
+        [Lorax.UUIDs.legacyService, Lorax.UUIDs.service]
     }
 
     var servicesToDiscover: [UUID] {
-        switch self {
-        case .switch2: Switch2.UUIDs.optionalServices
-        case .peakPro: Lorax.UUIDs.optionalServices
-        }
+        Lorax.UUIDs.optionalServices
     }
 }
 
@@ -47,13 +38,13 @@ final class BluetoothManager: NSObject {
     private(set) var connecting: UUID?
     var lastError: String?
 
-    private(set) var switch2: Switch2Controller?
     private(set) var peakPro: PeakProController?
 
     private var central: CBCentralManager!
     private var transports: [UUID: PeripheralTransport] = [:]
     private var kinds: [UUID: RigKind] = [:]
     private var connectWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    private var reconnectTask: Task<Void, Never>?
 
     private let rememberedKey = "rememberedRigs"
 
@@ -64,14 +55,16 @@ final class BluetoothManager: NSObject {
 
     var isReady: Bool { bluetoothState == .poweredOn }
 
+    /// True once a Peak Pro has been connected from inside the app at least once.
+    var hasRememberedPeakPro: Bool { remembered().values.contains(.peakPro) }
+
     // MARK: Scanning
 
     func startScan() {
         guard isReady, !isScanning else { return }
         discovered.removeAll()
         isScanning = true
-        let services = (RigKind.switch2.advertisedServices + RigKind.peakPro.advertisedServices).map { CBUUID(nsuuid: $0) }
-        central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
     func stopScan() {
@@ -98,11 +91,47 @@ final class BluetoothManager: NSObject {
 
     /// Tries the rigs connected last time, without scanning.
     func reconnectRemembered() async {
+        if let reconnectTask {
+            await reconnectTask.value
+            return
+        }
+
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.reconnectRememberedOnce()
+        }
+        reconnectTask = task
+        await task.value
+        reconnectTask = nil
+    }
+
+    /// Refreshes a healthy connection, or reconnects the remembered Peak Pro after a link drop.
+    func refreshPeakProConnection() async {
+        if let peakPro, peakPro.connected {
+            do {
+                try await peakPro.device.refreshFast()
+                return
+            } catch {
+                lastError = "Peak Pro: \(describe(error))"
+            }
+        }
+        await reconnectRemembered()
+    }
+
+    private func reconnectRememberedOnce() async {
         guard isReady else { return }
         for (id, kind) in remembered() where transports[id] == nil {
             guard central.retrievePeripherals(withIdentifiers: [id]).first != nil else { continue }
             connecting = id
-            do { try await connectPeripheral(id: id, kind: kind) } catch { /* not in range; fine */ }
+            do {
+                try await connectPeripheral(id: id, kind: kind)
+            } catch {
+                // Asleep or out of range. Clear the half-made connection so the
+                // next try (the next Siri command) starts fresh instead of
+                // being skipped for the rest of this app session.
+                kinds.removeValue(forKey: id)
+                if let t = transports.removeValue(forKey: id) { await t.disconnect() }
+            }
             connecting = nil
         }
     }
@@ -118,7 +147,7 @@ final class BluetoothManager: NSObject {
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard !Task.isCancelled else { return }
-            await self?.abandonConnect(id)
+            self?.abandonConnect(id)
         }
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, any Error>) in
             connectWaiters[id] = c
@@ -127,22 +156,12 @@ final class BluetoothManager: NSObject {
         timeout.cancel()
         try await transport.discover(services: kind.servicesToDiscover)
 
-        switch kind {
-        case .switch2:
-            let chars: Switch2.Characteristics = transport.hasCharacteristic(Switch2.UUIDs.controlNotify) ? .control : .fallback
-            let device = Switch2Device(transport: transport, characteristics: chars)
-            let controller = Switch2Controller(device: device, name: peripheral.name ?? "Switch 2")
-            controller.start()
-            try await device.connect()
-            switch2 = controller
-        case .peakPro:
-            let device = PeakProDevice(transport: transport)
-            let controller = PeakProController(device: device, name: peripheral.name ?? "Peak Pro")
-            controller.start()
-            try await device.connect()
-            await device.startPolling()
-            peakPro = controller
-        }
+        let device = PeakProDevice(transport: transport)
+        let controller = PeakProController(device: device, name: peripheral.name ?? "Peak Pro")
+        controller.start()
+        try await device.connect()
+        await device.startPolling()
+        peakPro = controller
     }
 
     private func abandonConnect(_ id: UUID) {
@@ -154,14 +173,8 @@ final class BluetoothManager: NSObject {
     }
 
     func disconnect(_ kind: RigKind) async {
-        switch kind {
-        case .switch2:
-            await switch2?.device.disconnect()
-            switch2 = nil
-        case .peakPro:
-            await peakPro?.device.disconnect()
-            peakPro = nil
-        }
+        await peakPro?.device.disconnect()
+        peakPro = nil
         forget(kind)
     }
 
@@ -206,15 +219,20 @@ extension BluetoothManager: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             bluetoothState = state
             if state != .poweredOn { isScanning = false }
+            if state == .poweredOn {
+                Task { await reconnectRemembered() }
+            }
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
-        let kind: RigKind? = services.contains(CBUUID(nsuuid: Switch2.UUIDs.controlService)) ? .switch2
-            : services.contains(where: { $0 == CBUUID(nsuuid: Lorax.UUIDs.legacyService) || $0 == CBUUID(nsuuid: Lorax.UUIDs.service) }) ? .peakPro
-            : nil
+        let advName = ((advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? "").lowercased()
+        let looksLikePeak = advName.contains("peak") || advName.contains("puffco")
+        let kind: RigKind? = (looksLikePeak || services.contains(where: {
+            $0 == CBUUID(nsuuid: Lorax.UUIDs.legacyService) || $0 == CBUUID(nsuuid: Lorax.UUIDs.service)
+        })) ? .peakPro : nil
         guard let kind else { return }
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? kind.displayName
         let id = peripheral.identifier
@@ -246,11 +264,8 @@ extension BluetoothManager: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             transports.removeValue(forKey: id)?.linkDropped()
             connectWaiters.removeValue(forKey: id)?.resume(throwing: RigKitError.notConnected)
-            if let kind = kinds.removeValue(forKey: id) {
-                switch kind {
-                case .switch2: switch2?.markDisconnected()
-                case .peakPro: peakPro?.markDisconnected()
-                }
+            if kinds.removeValue(forKey: id) != nil {
+                peakPro?.markDisconnected()
             }
         }
     }

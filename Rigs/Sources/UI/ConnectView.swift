@@ -2,7 +2,7 @@ import CoreBluetooth
 import SwiftUI
 
 /// Finds rigs in range and connects one. Shown inline when nothing is
-/// connected, and as a sheet to add the second rig.
+/// connected.
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -13,7 +13,7 @@ struct ConnectView: View {
             if let bt = model.bluetooth {
                 content(bt)
             } else {
-                Text("Both rigs are simulated on this device.")
+                Text("The Peak Pro is simulated on this device.")
                     .font(Theme.body).foregroundStyle(Theme.dim)
             }
         }
@@ -28,9 +28,9 @@ struct ConnectView: View {
             case .poweredOn:
                 scanner(bt)
             case .unauthorized:
-                message("Rigs needs Bluetooth access.", detail: "Turn it on in Settings → Rigs.")
+                message("PeakTalk needs Bluetooth access.", detail: "Turn it on in Settings → PeakTalk.")
             case .poweredOff:
-                message("Bluetooth is off.", detail: "Turn it on in Control Center to find your rigs.")
+                message("Bluetooth is off.", detail: "Turn it on in Control Center to find your Peak Pro.")
             default:
                 message("Starting Bluetooth…", detail: nil)
             }
@@ -42,18 +42,18 @@ struct ConnectView: View {
     private func scanner(_ bt: BluetoothManager) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(inline ? "Connect a rig" : "Add a rig").font(Theme.title).foregroundStyle(Theme.text)
+                Text("Connect your Peak Pro").font(Theme.title).foregroundStyle(Theme.text)
                 Spacer()
                 if bt.isScanning { ProgressView().tint(Theme.dim) }
             }
 
             if bt.discovered.isEmpty {
-                Text("Turn the rig on and keep it near your phone. On the Switch 2, hold + and − for 3 seconds if it doesn't appear. Close the official app if it's open.")
+                Text("Wake your Peak Pro and keep it near your phone. If it doesn't appear, close the official Puffco app and try again.")
                     .font(Theme.body).foregroundStyle(Theme.dim)
             }
 
             ForEach(bt.discovered) { rig in
-                let taken = (rig.kind == .switch2 && bt.switch2 != nil) || (rig.kind == .peakPro && bt.peakPro != nil)
+                let taken = bt.peakPro != nil
                 Button {
                     Task {
                         await bt.connect(rig)

@@ -1,7 +1,7 @@
 {
-  "name": "Rigs",
-  "short_name": "Rigs",
-  "description": "Control a Dr. Dabber Switch 2 and a Puffco Peak Pro from one screen over Bluetooth.",
+  "name": "PeakTalk",
+  "short_name": "PeakTalk",
+  "description": "Control your Puffco Peak Pro over Bluetooth or remotely from any browser.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

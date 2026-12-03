@@ -1,337 +1,485 @@
 import { useSyncExternalStore } from "react";
 import {
-  Lorax, PeakProDevice, PeakProSimulator, type PeakProState, Switch2, Switch2Device, Switch2Simulator,
-  type Switch2State, activePresetOf, activeProfileOf, isHeating,
+  Lorax,
+  PeakProDevice,
+  PeakProSimulator,
+  type PeakProState,
+  type Profile,
+  activeProfileOf,
+  isHeating,
+  sleep,
 } from "../rigkit";
 import { WebBluetoothTransport } from "../ble/webBluetoothTransport";
+import { type CustomProfile, customProfiles } from "./customProfiles";
+import { type TempSample, sessionHistory } from "./sessionHistory";
 import { settings } from "./settings";
 
-export type RigKind = "switch2" | "peakPro";
-export const rigName: Record<RigKind, string> = { switch2: "Switch 2", peakPro: "Peak Pro" };
+export const CUSTOM_SCRATCH_SLOT = 3;
+const REMEMBERED_KEY = "peaktalk.rememberedPeakPro";
+const MAX_LIVE_SAMPLES = 900;
 
-export interface Sample {
-  t: number;
-  f: number;
-}
-
-export interface Switch2Slot {
-  kind: "switch2";
-  device: Switch2Device;
-  state: Switch2State;
-  history: Sample[];
-  deviceName: string;
-  error?: string;
-}
 export interface PeakProSlot {
-  kind: "peakPro";
   device: PeakProDevice;
   state: PeakProState;
-  history: Sample[];
+  history: TempSample[];
   deviceName: string;
+  sessionBoostCount: number;
   error?: string;
 }
-export type Slot = Switch2Slot | PeakProSlot;
 
-/** One logged session, kept in localStorage. */
-export interface HistoryEntry {
-  id: string;
-  rig: RigKind;
-  start: number;
-  end?: number;
-  targetF?: number;
-  profile?: string;
-  holdS?: number;
-  peakF: number;
-  extended?: boolean;
-  boosted?: boolean;
-}
-
-export interface Snapshot {
+export interface StoreSnapshot {
   bluetoothAvailable: boolean;
   mock: boolean;
-  connecting?: RigKind;
+  connecting: boolean;
   error?: string;
-  activeRig: RigKind;
-  switch2?: Switch2Slot;
   peakPro?: PeakProSlot;
-  history: HistoryEntry[];
+  selectedCustom?: CustomProfile;
+  activeCustom?: CustomProfile;
 }
 
-const MAX_HISTORY = 900;
-const REMEMBERED_KEY = "rigs.remembered";
-const LOG_KEY = "rigs.history";
+interface CustomScratchSnapshot {
+  profile?: Profile;
+  activeSlot: number;
+}
 
-/** The Switch 2's LED modes as wallpaper color pairs, used by the "Rig" wallpaper. */
-export const lightModeColors: Record<number, [string, string]> = {
-  0: ["#3a3f4a", "#1d2430"], 1: ["#d9d4c7", "#8a8577"], 2: ["#8a3ffc", "#4a1d8a"], 3: ["#2f6bff", "#1d2f8a"],
-  4: ["#22c7e6", "#0f4d5a"], 5: ["#3ccf6a", "#0f4d3a"], 6: ["#f4d13d", "#8a6b0f"], 7: ["#ff8a2b", "#8a3a0f"],
-  8: ["#e8383d", "#6a0f1d"], 9: ["#ff5fb0", "#8a1d5a"], 10: ["#ff8a2b", "#8b2fd6"], 11: ["#5b2cc9", "#c04bff"],
-  12: ["#0fa38a", "#6a3be0"], 13: ["#ff2d95", "#22c7e6"], 14: ["#2f6bff", "#9ad5ff"], 15: ["#e8383d", "#ff9bb3"],
-  16: ["#ff8a2b", "#3ccf6a"], 17: ["#b7ff3d", "#3ccf6a"], 24: ["#2f6bff", "#f4d13d"], 25: ["#f4d13d", "#ff8a2b"],
-  26: ["#8a3ffc", "#3ccf6a"], 27: ["#ff2d95", "#22c7e6"], 28: ["#5b2cc9", "#ff5fb0"], 29: ["#ff8a2b", "#f4d13d"],
-  30: ["#e8383d", "#3a0f0f"], 31: ["#d9d4c7", "#3a3f4a"], 32: ["#3ccf6a", "#5b2cc9"], 33: ["#ff8a2b", "#1d0f0a"],
-};
-
-/** Single source of truth for the UI. Holds the two rig slots and talks to the devices. */
-class RigStore {
-  private snap: Snapshot;
+class PeakTalkStore {
+  private snap: StoreSnapshot;
   private listeners = new Set<() => void>();
-  private simulators: unknown[] = [];
-  private wasHeating: Record<RigKind, boolean> = { switch2: false, peakPro: false };
-  private open: Partial<Record<RigKind, HistoryEntry>> = {};
+  private simulator?: PeakProSimulator;
+  private wasHeating = false;
+  private historySessionId?: string;
+  private customScratchSnapshot: CustomScratchSnapshot | null = null;
+  private preparedCustomId?: string;
+  private lastDevice?: BluetoothDevice;
 
   constructor() {
-    const params = new URLSearchParams(location.search);
+    const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
     const bluetoothAvailable = typeof navigator !== "undefined" && "bluetooth" in navigator;
-    const mock = params.has("mock") || (!bluetoothAvailable && params.has("demo"));
-    this.snap = { bluetoothAvailable, mock, activeRig: "switch2", history: loadLog() };
-    if (mock) void this.startMocks(params.has("demo"));
+    const mock = params.has("mock") || params.has("demo");
+    this.snap = { bluetoothAvailable, mock, connecting: false };
+    if (mock) void this.startMock(params.has("demo"));
   }
 
   subscribe = (l: () => void) => {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
   };
+
   getSnapshot = () => this.snap;
 
-  private set(patch: Partial<Snapshot>) {
+  private set(patch: Partial<StoreSnapshot>) {
     this.snap = { ...this.snap, ...patch };
     for (const l of this.listeners) l();
   }
 
-  get activeSlot(): Slot | undefined {
-    return this.snap[this.snap.activeRig] ?? this.snap.switch2 ?? this.snap.peakPro;
-  }
+  // ---- Mock / Simulator -----------------------------------------------------
 
-  setActiveRig(kind: RigKind) {
-    this.set({ activeRig: kind });
-    this.pushRigColors();
-  }
-
-  // ---- Mock mode --------------------------------------------------------------
-
-  private async startMocks(demo: boolean) {
-    const s = new Switch2Simulator();
-    const p = new PeakProSimulator();
-    this.simulators.push(s, p);
-    const sDev = new Switch2Device(s.transport);
-    const pDev = new PeakProDevice(p.transport);
-    this.attachSwitch2(sDev, "Switch 2");
-    this.attachPeakPro(pDev, "Peak Pro");
-    await sDev.connect();
-    await pDev.connect();
-    pDev.startPolling();
+  async startMock(demo = false) {
+    if (this.snap.mock && this.snap.peakPro) return;
+    if (this.snap.peakPro) await this.disconnect();
+    this.set({ mock: true, error: undefined });
+    const sim = new PeakProSimulator();
+    this.simulator = sim;
+    const dev = new PeakProDevice(sim.transport);
+    this.attachPeakPro(dev, "Peak Pro");
+    await dev.connect();
+    dev.startPolling();
     if (demo) {
       setTimeout(() => {
-        void this.run("switch2", "Start", () => sDev.startSession());
-        void this.run("peakPro", "Start", () => pDev.startSession());
-      }, 1000);
+        void this.run("Start", () => dev.startSession());
+      }, 900);
     }
   }
 
-  // ---- Real Bluetooth ---------------------------------------------------------
+  async stopMock() {
+    if (!this.snap.mock) return;
+    await this.disconnect();
+    this.simulator?.stop();
+    this.simulator = undefined;
+    this.set({ mock: false });
+  }
 
-  /** Opens the browser's device picker for one kind of rig and connects it. */
-  async connect(kind: RigKind) {
+  // ---- Real Bluetooth -------------------------------------------------------
+
+  async connect(filtered = false) {
     if (this.snap.connecting) return;
-    this.set({ connecting: kind, error: undefined });
+    this.set({ connecting: true, error: undefined });
     try {
-      const device = await navigator.bluetooth.requestDevice(
-        kind === "switch2"
-          ? { filters: [{ services: [Switch2.UUIDs.controlService] }], optionalServices: Switch2.optionalServices }
-          : {
-              filters: [{ services: [Lorax.UUIDs.legacyService] }, { services: [Lorax.UUIDs.service] }, { namePrefix: "Peak" }],
-              optionalServices: Lorax.optionalServices,
-            },
-      );
-      await this.connectDevice(kind, device);
-      this.remember(kind, device.id);
-      this.set({ activeRig: kind });
+      const options: RequestDeviceOptions = filtered
+        ? {
+            filters: [
+              { services: [Lorax.UUIDs.legacyService] },
+              { services: [Lorax.UUIDs.service] },
+              { services: [Lorax.UUIDs.pupService] },
+              { namePrefix: "Peak" },
+              { namePrefix: "peak" },
+              { namePrefix: "Puffco" },
+              { namePrefix: "puffco" },
+            ],
+            optionalServices: Lorax.optionalServices,
+          }
+        : {
+            // Match BluetoothManager.swift (`scanForPeripherals(withServices: nil)`):
+            // some Peak Pro firmware/custom names omit Lorax UUIDs in the initial scan packet.
+            acceptAllDevices: true,
+            optionalServices: Lorax.optionalServices,
+          };
+      const device = await navigator.bluetooth.requestDevice(options);
+      await this.connectDevice(device);
+      this.remember(device.id);
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "NotFoundError")) this.set({ error: describe(kind, e) });
+      if (!(e instanceof DOMException && e.name === "NotFoundError")) {
+        this.set({ error: describeError(e) });
+      }
     } finally {
-      this.set({ connecting: undefined });
+      this.set({ connecting: false });
     }
   }
 
-  private async connectDevice(kind: RigKind, device: BluetoothDevice) {
+  async refreshConnection() {
+    if (this.snap.mock) return;
+    if (this.lastDevice) {
+      this.set({ connecting: true, error: undefined });
+      try {
+        await this.snap.peakPro?.device.disconnect();
+        await this.connectDevice(this.lastDevice);
+      } catch (e) {
+        this.set({ error: describeError(e) });
+      } finally {
+        this.set({ connecting: false });
+      }
+      return;
+    }
+    await this.reconnectRemembered();
+  }
+
+  private async connectDevice(device: BluetoothDevice) {
+    this.lastDevice = device;
     const transport = new WebBluetoothTransport(device);
-    const name = device.name ?? rigName[kind];
-    if (kind === "switch2") {
-      await transport.open(Switch2.optionalServices);
-      const chars = transport.has(Switch2.UUIDs.controlNotify) ? Switch2.CONTROL : Switch2.FALLBACK;
-      const dev = new Switch2Device(transport, chars);
-      this.attachSwitch2(dev, name);
-      await dev.connect();
-    } else {
-      await transport.open(Lorax.optionalServices);
-      const dev = new PeakProDevice(transport);
-      this.attachPeakPro(dev, name);
-      await dev.connect();
-      dev.startPolling();
-    }
+    const name = device.name ?? "Peak Pro";
+    await transport.open(Lorax.optionalServices);
+    const dev = new PeakProDevice(transport);
+    this.attachPeakPro(dev, name);
+    await dev.connect();
+    dev.startPolling();
   }
 
-  /** Reconnects rigs used before, if the browser supports remembered devices. */
   async reconnectRemembered() {
-    if (!this.snap.bluetoothAvailable || !("getDevices" in navigator.bluetooth)) return;
+    if (this.snap.mock || !this.snap.bluetoothAvailable || !("getDevices" in navigator.bluetooth)) return;
+    const id = this.remembered();
+    if (!id || this.snap.peakPro) return;
     let devices: BluetoothDevice[];
-    try { devices = await navigator.bluetooth.getDevices(); } catch { return; }
-    for (const [kind, id] of Object.entries(this.remembered()) as [RigKind, string][]) {
-      const device = devices.find((d) => d.id === id);
-      if (!device || this.snap[kind]) continue;
-      this.set({ connecting: kind });
-      try { await this.connectDevice(kind, device); } catch { /* not in range */ }
-      this.set({ connecting: undefined });
+    try {
+      devices = await navigator.bluetooth.getDevices();
+    } catch {
+      return;
+    }
+    const device = devices.find((d) => d.id === id);
+    if (!device) return;
+    this.set({ connecting: true });
+    try {
+      await this.connectDevice(device);
+    } catch { /* not in range */ }
+    this.set({ connecting: false });
+  }
+
+  async disconnect() {
+    const slot = this.snap.peakPro;
+    if (slot) await slot.device.disconnect();
+    this.wasHeating = false;
+    this.historySessionId = undefined;
+    this.customScratchSnapshot = null;
+    this.preparedCustomId = undefined;
+    this.set({ peakPro: undefined, selectedCustom: undefined, activeCustom: undefined });
+    if (!this.snap.mock) {
+      try { localStorage.removeItem(REMEMBERED_KEY); } catch { /* ignore */ }
     }
   }
 
-  async disconnect(kind: RigKind) {
-    const slot = this.snap[kind];
-    if (slot) await slot.device.disconnect();
-    this.set({ [kind]: undefined });
-    const r = this.remembered();
-    delete r[kind];
-    localStorage.setItem(REMEMBERED_KEY, JSON.stringify(r));
+  private remembered(): string | null {
+    try { return localStorage.getItem(REMEMBERED_KEY); } catch { return null; }
   }
 
-  private remembered(): Partial<Record<RigKind, string>> {
-    try { return JSON.parse(localStorage.getItem(REMEMBERED_KEY) ?? "{}"); } catch { return {}; }
-  }
-  private remember(kind: RigKind, id: string) {
-    localStorage.setItem(REMEMBERED_KEY, JSON.stringify({ ...this.remembered(), [kind]: id }));
+  private remember(id: string) {
+    try { localStorage.setItem(REMEMBERED_KEY, id); } catch { /* ignore */ }
   }
 
-  // ---- Slots ------------------------------------------------------------------
-
-  private attachSwitch2(device: Switch2Device, deviceName: string) {
-    this.set({ switch2: { kind: "switch2", device, state: device.state, history: [], deviceName } });
-    device.onUpdate((state) => {
-      const slot = this.snap.switch2;
-      if (!slot || slot.device !== device) return;
-      const st = state.status;
-      const heating = st?.sessionActive ?? false;
-      const f = st ? Switch2.statusF(st) : undefined;
-      this.set({ switch2: { ...slot, state, history: this.pushSample("switch2", slot.history, heating, f) } });
-      this.trackSession("switch2", heating, f, () => {
-        const p = activePresetOf(state);
-        return { targetF: p?.fahrenheit, profile: Switch2.profileName(p?.profile) || undefined, holdS: p?.holdSeconds, extended: (st?.sessionExtend ?? 0) > 0 };
-      });
-      this.pushRigColors();
-    });
-  }
+  // ---- Device State Sync ----------------------------------------------------
 
   private attachPeakPro(device: PeakProDevice, deviceName: string) {
-    this.set({ peakPro: { kind: "peakPro", device, state: device.state, history: [], deviceName } });
+    this.wasHeating = false;
+    this.set({
+      peakPro: {
+        device,
+        state: device.state,
+        history: [],
+        deviceName,
+        sessionBoostCount: 0,
+      },
+    });
+
     device.onUpdate((state) => {
       const slot = this.snap.peakPro;
       if (!slot || slot.device !== device) return;
       const heating = isHeating(state);
-      this.set({ peakPro: { ...slot, state, history: this.pushSample("peakPro", slot.history, heating, state.temperatureFahrenheit) } });
-      this.trackSession("peakPro", heating, state.temperatureFahrenheit, () => {
-        const p = activeProfileOf(state);
-        return { targetF: p.fahrenheit !== undefined ? Math.round(p.fahrenheit) : undefined, profile: p.name || undefined, holdS: p.seconds !== undefined ? Math.round(p.seconds) : undefined };
+      let history = slot.history;
+      let sessionBoostCount = slot.sessionBoostCount;
+
+      if (heating && !this.wasHeating) {
+        history = [];
+        sessionBoostCount = 0;
+        const custom = this.snap.activeCustom;
+        const ap = activeProfileOf(state);
+        this.historySessionId = sessionHistory.begin({
+          deviceName: state.name ?? deviceName,
+          profileName: custom?.name ?? ap.name,
+          targetFahrenheit: custom?.fahrenheit ?? ap.fahrenheit,
+          plannedSeconds: custom?.seconds ?? ap.seconds,
+          batteryPercent: state.batteryPercent,
+        });
+      } else if (!heating && this.wasHeating) {
+        sessionHistory.finish(this.historySessionId, state.batteryPercent);
+        this.historySessionId = undefined;
+      }
+      this.wasHeating = heating;
+
+      const f = state.temperatureFahrenheit;
+      if (f !== undefined) {
+        const last = history[history.length - 1];
+        if (heating || !last || Math.abs(last.f - f) >= 1) {
+          const sample: TempSample = { t: Date.now(), f };
+          history = [...history, sample];
+          if (history.length > MAX_LIVE_SAMPLES) history = history.slice(history.length - MAX_LIVE_SAMPLES);
+          if (heating) sessionHistory.append(sample, this.historySessionId);
+        }
+      }
+
+      this.set({
+        peakPro: { ...slot, state, history, sessionBoostCount },
       });
-      this.pushRigColors();
+      this.pushRigColors(state);
     });
   }
 
-  private pushSample(kind: RigKind, history: Sample[], heating: boolean, f: number | undefined): Sample[] {
-    let h = history;
-    if (heating && !this.wasHeating[kind]) h = [];
-    if (f === undefined) return h;
-    const last = h[h.length - 1];
-    if (heating || !last || Math.abs(last.f - f) >= 1) {
-      h = [...h, { t: Date.now(), f }];
-      if (h.length > MAX_HISTORY) h = h.slice(h.length - MAX_HISTORY);
+  private pushRigColors(state: PeakProState) {
+    const c = activeProfileOf(state).color ?? state.lanternColor;
+    if (!c) {
+      settings.setRigColors(null);
+      return;
     }
-    return h;
+    const hex = `#${[c.red, c.green, c.blue].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    settings.setRigColors({ a: hex, b: "#1d2f4a", c: "#2a1d4a" });
   }
 
-  /** Opens a log entry when heating starts and closes it when it stops. */
-  private trackSession(kind: RigKind, heating: boolean, f: number | undefined, details: () => Partial<HistoryEntry>) {
-    const was = this.wasHeating[kind];
-    this.wasHeating[kind] = heating;
-    const open = this.open[kind];
-    if (heating && !was) {
-      this.open[kind] = { id: `${Date.now()}-${kind}`, rig: kind, start: Date.now(), peakF: f ?? 0, ...details() };
-      return;
+  // ---- Profiles & Session Commands ------------------------------------------
+
+  visibleProfiles(): Profile[] {
+    const slot = this.snap.peakPro;
+    if (!slot) return [];
+    const orig = this.customScratchSnapshot?.profile;
+    if (!this.snap.activeCustom || !orig) return slot.state.profiles;
+    return slot.state.profiles.map((p) => (p.slot === CUSTOM_SCRATCH_SLOT ? orig : p));
+  }
+
+  async selectDeviceProfile(profileSlot: number) {
+    const slot = this.snap.peakPro;
+    if (!slot || isHeating(slot.state)) return;
+    this.set({ selectedCustom: undefined });
+    await this.run("Profile", async () => {
+      if (this.customScratchSnapshot) {
+        await this.restoreScratchSlot(slot.device, this.customScratchSnapshot);
+        this.customScratchSnapshot = null;
+        this.preparedCustomId = undefined;
+        this.set({ activeCustom: undefined });
+      }
+      await slot.device.selectProfileWithLightPreview(profileSlot);
+    });
+  }
+
+  async selectCustomProfile(p: CustomProfile) {
+    const slot = this.snap.peakPro;
+    if (!slot || isHeating(slot.state)) return;
+    this.set({ selectedCustom: p });
+    await this.run("Custom profile", async () => {
+      const snapshot = this.captureScratchSnapshot(slot.state);
+      this.customScratchSnapshot = snapshot;
+      this.set({ activeCustom: p });
+      await this.applyCustomProfile(slot.device, p);
+      this.preparedCustomId = p.id;
+    });
+  }
+
+  clearCustomSelection(id: string) {
+    if (this.snap.selectedCustom?.id === id) this.set({ selectedCustom: undefined });
+    if (this.snap.activeCustom?.id === id) this.set({ activeCustom: undefined });
+  }
+
+  async startSession() {
+    const slot = this.snap.peakPro;
+    if (!slot) return;
+    const custom = this.snap.selectedCustom;
+    if (custom) {
+      await this.startCustom(custom);
+    } else {
+      await this.run("Start", () => slot.device.startSession());
     }
-    if (heating && open) {
-      if (f !== undefined && f > open.peakF) open.peakF = Math.round(f);
-      const d = details();
-      if (d.extended) open.extended = true;
-      return;
+  }
+
+  async startCustom(p: CustomProfile) {
+    const slot = this.snap.peakPro;
+    if (!slot) throw new Error("Peak Pro is not connected.");
+    if (isHeating(slot.state)) throw new Error("A session is already running.");
+
+    const snapshot =
+      this.preparedCustomId === p.id && this.customScratchSnapshot
+        ? this.customScratchSnapshot
+        : this.captureScratchSnapshot(slot.state);
+    this.customScratchSnapshot = snapshot;
+
+    try {
+      this.set({ activeCustom: p, selectedCustom: p });
+      await this.applyCustomProfile(slot.device, p);
+      await sleep(300);
+      await slot.device.startSession();
+      await sleep(500);
+      await slot.device.refreshFast();
+      if (!isHeating(slot.device.state)) throw new Error("Device did not confirm heating.");
+    } catch (e) {
+      await this.restoreScratchSlot(slot.device, snapshot);
+      this.customScratchSnapshot = null;
+      this.preparedCustomId = undefined;
+      this.set({ activeCustom: undefined });
+      throw e;
     }
-    if (!heating && was && open) {
-      open.end = Date.now();
-      delete this.open[kind];
-      // Only keep sessions that actually got warm; a 2-second abort is noise.
-      if (open.peakF >= 200 || open.end - open.start > 10_000) {
-        const history = [open, ...this.snap.history].slice(0, 500);
-        this.set({ history });
-        saveLog(history);
+
+    void this.restoreAfterHeating(slot.device, snapshot);
+  }
+
+  async startRemoteProfile(profileId: string): Promise<string> {
+    const slot = this.snap.peakPro;
+    if (!slot || !slot.state.connected) throw new Error("The Peak Pro is not connected and ready.");
+    if (profileId.startsWith("device:")) {
+      const s = Number(profileId.slice("device:".length));
+      if (!Number.isInteger(s) || s < 0 || s > 3) throw new Error("Invalid device profile.");
+      const name = this.visibleProfiles()[s]?.name || `Profile ${s + 1}`;
+      await slot.device.setActiveProfile(s);
+      await sleep(200);
+      await slot.device.startSession();
+      await sleep(400);
+      await slot.device.refreshFast();
+      return `Starting ${name}.`;
+    }
+    if (profileId.startsWith("custom:")) {
+      const id = profileId.slice("custom:".length);
+      const profile = customProfiles.getSnapshot().find((p) => p.id === id);
+      if (!profile) throw new Error("That custom profile no longer exists.");
+      await this.startCustom(profile);
+      return `Starting ${profile.name}.`;
+    }
+    throw new Error("That profile is no longer available.");
+  }
+
+  async startRemoteTemp(fahrenheit: number, seconds: number): Promise<string> {
+    const slot = this.snap.peakPro;
+    if (!slot || !slot.state.connected) throw new Error("The Peak Pro is not connected and ready.");
+    const safeF = Math.min(Math.max(fahrenheit, 350), 630);
+    const safeS = Math.min(Math.max(seconds, 15), 180);
+    await this.startCustom({
+      id: `voice-${Date.now()}`,
+      name: `Voice ${Math.round(safeF)}°`,
+      fahrenheit: safeF,
+      seconds: safeS,
+    });
+    return `Starting ${Math.round(safeF)}°F for ${Math.round(safeS)} seconds.`;
+  }
+
+  async stopSession() {
+    const slot = this.snap.peakPro;
+    if (!slot) return;
+    await this.run("Stop", () => slot.device.stopSession());
+  }
+
+  async boost() {
+    const slot = this.snap.peakPro;
+    if (!slot) return;
+    await this.run("Boost", async () => {
+      await slot.device.boost();
+      const cur = this.snap.peakPro;
+      if (cur) {
+        this.set({ peakPro: { ...cur, sessionBoostCount: cur.sessionBoostCount + 1 } });
+      }
+      sessionHistory.recordAdjustment(this.historySessionId);
+    });
+  }
+
+  private captureScratchSnapshot(state: PeakProState): CustomScratchSnapshot {
+    if (this.customScratchSnapshot) return this.customScratchSnapshot;
+    return {
+      profile: state.profiles.find((x) => x.slot === CUSTOM_SCRATCH_SLOT),
+      activeSlot: state.activeProfile,
+    };
+  }
+
+  private async applyCustomProfile(device: PeakProDevice, p: CustomProfile) {
+    await device.setProfileTemperature(CUSTOM_SCRATCH_SLOT, p.fahrenheit);
+    await device.setProfileDuration(CUSTOM_SCRATCH_SLOT, p.seconds);
+    await device.setActiveProfile(CUSTOM_SCRATCH_SLOT);
+  }
+
+  private async restoreScratchSlot(device: PeakProDevice, snapshot: CustomScratchSnapshot) {
+    try {
+      if (snapshot.profile?.fahrenheit !== undefined) {
+        await device.setProfileTemperature(CUSTOM_SCRATCH_SLOT, snapshot.profile.fahrenheit);
+      }
+      if (snapshot.profile?.seconds !== undefined) {
+        await device.setProfileDuration(CUSTOM_SCRATCH_SLOT, snapshot.profile.seconds);
+      }
+      await device.setActiveProfile(snapshot.activeSlot);
+    } catch { /* best effort */ }
+  }
+
+  private async restoreAfterHeating(device: PeakProDevice, snapshot: CustomScratchSnapshot) {
+    let started = false;
+    for (let i = 0; i < 40; i++) {
+      if (isHeating(device.state)) {
+        started = true;
+        break;
+      }
+      await sleep(250);
+    }
+    if (started) {
+      while (isHeating(device.state)) {
+        await sleep(1000);
       }
     }
+    await this.restoreScratchSlot(device, snapshot);
+    this.customScratchSnapshot = null;
+    this.preparedCustomId = undefined;
+    this.set({ activeCustom: undefined });
   }
 
-  noteBoost(kind: RigKind) {
-    const open = this.open[kind];
-    if (open) open.boosted = true;
-  }
-
-  clearHistory() {
-    this.set({ history: [] });
-    saveLog([]);
-  }
-
-  /** Feeds the active rig's lighting into the "Rig" wallpaper. */
-  private pushRigColors() {
-    const slot = this.activeSlot;
-    if (!slot) { settings.setRigColors(null); return; }
-    if (slot.kind === "switch2") {
-      const code = slot.state.status?.lightMode;
-      const pair = code !== undefined ? lightModeColors[code] : undefined;
-      settings.setRigColors(pair ? { a: pair[0], b: pair[1], c: pair[1] } : null);
-    } else {
-      const c = activeProfileOf(slot.state).color ?? slot.state.lanternColor;
-      if (!c) { settings.setRigColors(null); return; }
-      const hex = `#${[c.red, c.green, c.blue].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-      settings.setRigColors({ a: hex, b: "#1d2f4a", c: "#2a1d4a" });
-    }
-  }
-
-  /** Runs a device command and surfaces any error on the rig's screen. */
-  async run(kind: RigKind, label: string, op: () => Promise<void>) {
+  async run(label: string, op: () => Promise<void>) {
     try {
       await op();
-      const slot = this.snap[kind];
-      if (slot?.error) this.set({ [kind]: { ...slot, error: undefined } });
+      const slot = this.snap.peakPro;
+      if (slot?.error) this.set({ peakPro: { ...slot, error: undefined } });
     } catch (e) {
-      const slot = this.snap[kind];
-      if (slot) this.set({ [kind]: { ...slot, error: `${label}: ${(e as Error).message}` } });
+      const slot = this.snap.peakPro;
+      if (slot) this.set({ peakPro: { ...slot, error: `${label}: ${(e as Error).message}` } });
     }
   }
 }
 
-function loadLog(): HistoryEntry[] {
-  try { return JSON.parse(localStorage.getItem(LOG_KEY) ?? "[]"); } catch { return []; }
-}
-function saveLog(h: HistoryEntry[]) {
-  try { localStorage.setItem(LOG_KEY, JSON.stringify(h)); } catch { /* ignore */ }
-}
-
-function describe(kind: RigKind, e: unknown): string {
-  const name = rigName[kind];
+function describeError(e: unknown): string {
   if (e instanceof Error) {
     const k = (e as { kind?: string }).kind;
-    if (k === "timeout") return `${name} timed out. Is it on, nearby, and closed in the official app?`;
-    if (k === "authenticationFailed") return `${name} refused the handshake.`;
-    if (e.name === "NetworkError") return `${name} dropped the connection during setup. Try again.`;
-    return `${name}: ${e.message}`;
+    if (k === "timeout") return "Peak Pro timed out. Is it on, nearby, and closed in the official Puffco app?";
+    if (k === "authenticationFailed") return "Peak Pro refused the handshake.";
+    if (e.name === "NetworkError") return "Peak Pro dropped the connection during setup. Try again.";
+    return `Peak Pro: ${e.message}`;
   }
-  return `${name}: connection failed`;
+  return "Peak Pro: connection failed";
 }
 
-export const store = new RigStore();
+export const store = new PeakTalkStore();
 export const useRigs = () => useSyncExternalStore(store.subscribe, store.getSnapshot);
