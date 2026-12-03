@@ -77,9 +77,27 @@ function formatStatusReply(r) {
   return parts.join(", ") + ".";
 }
 
+function getEnv() {
+  const get = (k) => {
+    try {
+      const n = globalThis.Netlify?.env?.get?.(k);
+      if (n !== undefined && n !== "") return n;
+    } catch { /* ignore */ }
+    return process.env[k];
+  };
+  return {
+    PEAKTALK_PAIRING_CODE: get("PEAKTALK_PAIRING_CODE") || "",
+    ALLOWED_CALLERS: get("ALLOWED_CALLERS") || "",
+    VOICE_PIN: get("VOICE_PIN") || "",
+    GUEST_PIN: get("GUEST_PIN") || "",
+    GEMINI_API_KEY: get("GEMINI_API_KEY") || "",
+    GROQ_API_KEY: get("GROQ_API_KEY") || "",
+  };
+}
+
 export default async (req) => {
-  const env = process.env;
-  const pairingCode = env.PEAKTALK_PAIRING_CODE || "";
+  const env = getEnv();
+  const pairingCode = env.PEAKTALK_PAIRING_CODE;
   if (!pairingCode) {
     return twiml(`<Say voice="Polly.Joanna-Neural">PeakTalk pairing code is not configured yet.</Say><Hangup/>`);
   }
