@@ -17,6 +17,7 @@ import { parseProfileShare, profileAppUrl, profileShareUrl } from "../../app/cus
 import { SessionCoach } from "../../app/sessionHistory";
 import { checkPinInText, interpretVoiceInput, parseVoiceCommand } from "../../../netlify/functions/_lib/dabMan.mjs";
 import { signState, verifyState } from "../../../netlify/functions/_lib/ntfyRemote.mjs";
+import { pcmToWav } from "../../../netlify/functions/_lib/wav.mjs";
 
 describe("PeakTalk Remote link compatibility", () => {
   it("parses web URLs, legacy peaktalk: payloads, and raw codes", () => {
@@ -152,5 +153,16 @@ describe("PeakTalk custom profile sharing & coach", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("wraps 24kHz Gemini PCM audio in a valid 44-byte WAV header", () => {
+    const pcm = new Uint8Array([1, 2, 3, 4, 5, 6]);
+    const wav = pcmToWav(pcm);
+    expect(wav.length).toBe(50);
+    expect(wav.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(wav.subarray(8, 16).toString("ascii")).toBe("WAVEfmt ");
+    expect(wav.readUInt32LE(24)).toBe(24000);
+    expect(wav.subarray(36, 40).toString("ascii")).toBe("data");
+    expect(wav.readUInt32LE(40)).toBe(6);
   });
 });

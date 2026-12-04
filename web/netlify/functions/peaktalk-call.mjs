@@ -27,11 +27,24 @@ function twiml(inner) {
   });
 }
 
-function gatherTwiml({ actionUrl, sayText, voice = DEFAULT_VOICE, timeout = 7, silent = false }) {
-  const sayBlock = !silent && sayText ? `<Say voice="${escapeXml(voice)}">${formatSpokenText(sayText)}</Say>` : "";
+function buildVoiceVerb(text, opts) {
+  if (!text) return "";
+  if (opts?.ttsBaseUrl && opts?.pairingCode && opts?.useGeminiTts) {
+    const token = signState(opts.pairingCode, {
+      text: String(text).slice(0, 500),
+      exp: Math.floor(Date.now() / 1000) + 180,
+    });
+    const url = `${opts.ttsBaseUrl}?t=${encodeURIComponent(token)}`;
+    return `<Play>${escapeXml(url)}</Play>`;
+  }
+  return `<Say voice="${escapeXml(opts?.voice || DEFAULT_VOICE)}">${formatSpokenText(text)}</Say>`;
+}
+
+function gatherTwiml({ actionUrl, sayText, voiceOpts, timeout = 7, silent = false }) {
+  const sayBlock = !silent && sayText ? buildVoiceVerb(sayText, voiceOpts) : "";
   const fallback = silent
     ? `<Redirect method="POST">${escapeXml(actionUrl)}</Redirect>`
-    : `<Say voice="${escapeXml(voice)}">${formatSpokenText("Still there, man? Hit me up whenever you're ready. Peace.")}</Say><Hangup/>`;
+    : `${buildVoiceVerb("Still there, man? Hit me up whenever you're ready. Peace.", voiceOpts)}<Hangup/>`;
   return twiml(
     `<Gather input="speech dtmf" timeout="${timeout}" speechTimeout="auto" actionOnEmptyResult="true" action="${escapeXml(actionUrl)}" method="POST">` +
       sayBlock +
@@ -110,6 +123,7 @@ function getEnv() {
     GEMINI_API_KEY: get("GEMINI_API_KEY") || "",
     GROQ_API_KEY: get("GROQ_API_KEY") || "",
     VOICE_NAME: get("VOICE_NAME") || DEFAULT_VOICE,
+    GEMINI_TTS_ENABLED: get("GEMINI_TTS_ENABLED") || "true",
   };
 }
 
@@ -117,11 +131,17 @@ export default async (req) => {
   const env = getEnv();
   const voice = env.VOICE_NAME || DEFAULT_VOICE;
   const pairingCode = env.PEAKTALK_PAIRING_CODE;
+  const reqUrl = new URL(req.url);
+  const voiceOpts = {
+    voice,
+    pairingCode,
+    ttsBaseUrl: `${reqUrl.origin}/.netlify/functions/peaktalk-tts`,
+    useGeminiTts: Boolean(env.GEMINI_API_KEY) && env.GEMINI_TTS_ENABLED.toLowerCase() !== "false",
+  };
   if (!pairingCode) {
     return twiml(`<Say voice="${escapeXml(voice)}">${formatSpokenText("Hey, Dab Man here. Looks like your PeakTalk pairing code isn't set up in Netlify yet.")}</Say><Hangup/>`);
   }
 
-  const reqUrl = new URL(req.url);
   const baseActionUrl = `${reqUrl.origin}${reqUrl.pathname}`;
   const rawBody = await req.text();
   const form = new URLSearchParams(rawBody);
@@ -132,12 +152,12 @@ export default async (req) => {
   const stateToken = reqUrl.searchParams.get("state");
 
   if (!isCallerAllowed(from, env)) {
-    return twiml(`<Say voice="${escapeXml(voice)}">${formatSpokenText("Sorry dude, this number isn't on the list for PeakTalk.")}</Say><Hangup/>`);
+    return twiml(`${buildVoiceVerb("Sorry dude, this number isn't on the list for PeakTalk.", voiceOpts)}<Hangup/>`);
   }
 
   if (!String(env.ALLOWED_CALLERS || "").trim() && !hasPinConfigured(env)) {
     return twiml(
-      `<Say voice="${escapeXml(voice)}">${formatSpokenText("Quick safety check: set ALLOWED_CALLERS or VOICE_PIN in Netlify before calling Dab Man.")}</Say><Hangup/>`,
+      `${buildVoiceVerb("Quick safety check: set ALLOWED_CALLERS or VOICE_PIN in Netlify before calling Dab Man.", voiceOpts)}<Hangup/>`,
     );
   }
 
@@ -165,13 +185,13 @@ export default async (req) => {
   if (!prior && !speech && !digits) {
     if (!session.authed) {
       return gatherTwiml({
-        voice,
+        voiceOpts,
         actionUrl: makeAction(session),
         sayText: "Hello, Dab Man here. Ready for your pin phrase whenever you are.",
       });
     }
     return gatherTwiml({
-      voice,
+      voiceOpts,
       actionUrl: makeAction(session),
       sayText: "Hello, Dab Man here. What are we smoking on today, or ask me whatever's on your mind.",
     });
@@ -188,7 +208,7 @@ export default async (req) => {
       const status = await sendRemoteCommand(pairingCode, "status", 3800);
       if (!status.heating) {
         return gatherTwiml({
-          voice,
+          voiceOpts,
           actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
           sayText: "Session's all wrapped up, man. Anything else you need?",
         });
@@ -196,27 +216,27 @@ export default async (req) => {
       const atTemp = status.target != null && status.bowl != null && status.bowl >= status.target - 8;
       if (atTemp || status.state === "Active") {
         return gatherTwiml({
-          voice,
+          voiceOpts,
           actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
           sayText: "Cheers! Your dab has reached temperature. Is there anything else you need?",
         });
       }
       if (nextCount >= 20) {
         return gatherTwiml({
-          voice,
+          voiceOpts,
           actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
           sayText: "Still warming up over here. Say status to check in, or hang up whenever you're good.",
         });
       }
       return gatherTwiml({
-        voice,
+        voiceOpts,
         actionUrl: makeAction({ ...session, watchCount: nextCount }),
         silent: true,
         timeout: 4,
       });
     } catch {
       return gatherTwiml({
-        voice,
+        voiceOpts,
         actionUrl: makeAction({ ...session, watching: false, watchCount: 0 }),
         sayText: "Lost touch with your phone for a sec. Say status to check back in.",
       });
@@ -229,7 +249,7 @@ export default async (req) => {
     const pinCheck = verifyAnyPin(rawInput, env);
     if (!pinCheck.matched) {
       return gatherTwiml({
-        voice,
+        voiceOpts,
         actionUrl: makeAction(session),
         sayText: "Hmm, that pin didn't match, man. Try saying your pin phrase one more time.",
       });
@@ -238,7 +258,7 @@ export default async (req) => {
     utterance = pinCheck.cleaned;
     if (!utterance) {
       return gatherTwiml({
-        voice,
+        voiceOpts,
         actionUrl: makeAction(session),
         sayText: "Sweet, you're in. What are we dabbing on, or just ask me whatever you want.",
       });
@@ -249,7 +269,7 @@ export default async (req) => {
     /\b(hang up|goodbye|bye|done|thanks|thank you|i'm good|im good|all good|nothing else|nope|that's it|thats it)\b/i.test(utterance) &&
     !session.pendingCmd
   ) {
-    return twiml(`<Say voice="${escapeXml(voice)}">${formatSpokenText("Cheers man, enjoy the sesh! Catch you later.")}</Say><Hangup/>`);
+    return twiml(`${buildVoiceVerb("Cheers man, enjoy the sesh! Catch you later.", voiceOpts)}<Hangup/>`);
   }
 
   // Fetch live rig status + profiles so Gemini has real context
@@ -282,14 +302,14 @@ export default async (req) => {
           history: appendTurn(session.history, utterance, replyMsg),
         };
         return gatherTwiml({
-          voice,
+          voiceOpts,
           actionUrl: makeAction(nextSession),
           sayText: replyMsg,
           timeout: res.ok && res.heating ? 4 : 7,
         });
       } catch (e) {
         return gatherTwiml({
-          voice,
+          voiceOpts,
           actionUrl: makeAction({ ...session, pendingCmd: null, pendingLabel: null }),
           sayText: e.message || "Couldn't reach the rig right now, man.",
         });
@@ -298,7 +318,7 @@ export default async (req) => {
     if (intent.kind === "cancel") {
       const replyMsg = "No worries, cancelled that. What else are you thinking?";
       return gatherTwiml({
-        voice,
+        voiceOpts,
         actionUrl: makeAction({
           ...session,
           pendingCmd: null,
@@ -316,7 +336,7 @@ export default async (req) => {
       ...patch,
       history: appendTurn(session.history, utterance, sayText),
     };
-    return gatherTwiml({ voice, actionUrl: makeAction(nextSession), sayText, timeout });
+    return gatherTwiml({ voiceOpts, actionUrl: makeAction(nextSession), sayText, timeout });
   };
 
   switch (intent.kind) {
