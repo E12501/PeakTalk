@@ -85,18 +85,19 @@ export default async (req) => {
     return smsReply("Include your PeakTalk PIN/passphrase in your message.");
   }
 
+  let rigStatus = null;
   let profiles = [];
   try {
-    const st = await sendRemoteCommand(pairingCode, "status", 3000);
-    profiles = st.profiles || [];
+    rigStatus = await sendRemoteCommand(pairingCode, "status", 3000);
+    profiles = rigStatus.profiles || [];
   } catch { /* proceed */ }
 
-  const intent = await interpretVoiceInput(pinCheck.cleaned, profiles, env);
+  const intent = await interpretVoiceInput(pinCheck.cleaned, profiles, env, { rigStatus });
 
   try {
     switch (intent.kind) {
       case "status": {
-        const r = await sendRemoteCommand(pairingCode, "status", 4000);
+        const r = rigStatus ?? (await sendRemoteCommand(pairingCode, "status", 4000));
         if (!r.rigConnected) return smsReply("Host phone is online, but Peak Pro isn't connected.");
         const temp = r.bowl != null ? `${r.bowl}°F` : "—";
         const bat = r.battery != null ? ` · Battery ${r.battery}%` : "";
@@ -129,8 +130,10 @@ export default async (req) => {
       }
       case "advice":
         return smsReply(intent.message);
+      case "chat":
+        return smsReply(intent.reply);
       default:
-        return smsReply("Try: 'start rosin', 'heat 505 for 50s', 'battery', 'boost', or 'stop'.");
+        return smsReply("Dab Man here — ask me anything, or text 'start rosin', 'heat 505 for 50s', 'battery', 'boost', or 'stop'.");
     }
   } catch (e) {
     return smsReply(e.message || "Couldn't reach PeakTalk Host.");

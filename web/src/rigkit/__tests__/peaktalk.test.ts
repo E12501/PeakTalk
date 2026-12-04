@@ -15,7 +15,7 @@ import {
 } from "../../remote/remoteLink";
 import { parseProfileShare, profileAppUrl, profileShareUrl } from "../../app/customProfiles";
 import { SessionCoach } from "../../app/sessionHistory";
-import { checkPinInText, parseVoiceCommand } from "../../../netlify/functions/_lib/dabMan.mjs";
+import { checkPinInText, interpretVoiceInput, parseVoiceCommand } from "../../../netlify/functions/_lib/dabMan.mjs";
 import { signState, verifyState } from "../../../netlify/functions/_lib/ntfyRemote.mjs";
 
 describe("PeakTalk Remote link compatibility", () => {
@@ -124,5 +124,33 @@ describe("PeakTalk custom profile sharing & coach", () => {
     const token = signState("k3j9-x2m4-p7qn-w5rt-h8dz", { authed: true, pendingCmd: "startTemp:505:50" });
     expect(verifyState("k3j9-x2m4-p7qn-w5rt-h8dz", token)).toMatchObject({ authed: true, pendingCmd: "startTemp:505:50" });
     expect(verifyState("wrong-code", token)).toBeNull();
+
+    // Open-ended explanations/comparisons fall through to Gemini chat when key is present
+    expect(parseVoiceCommand("what is the difference between rosin and live resin?")).toEqual({ kind: "help" });
+    expect(parseVoiceCommand("how do I clean my Peak Pro chamber?")).toEqual({ kind: "help" });
+  });
+
+  it("handles Gemini chat JSON replies in interpretVoiceInput", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify({ kind: "chat", reply: "Swab it warm with iso, man." }) }] } },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+    try {
+      const res = await interpretVoiceInput(
+        "how do I clean my chamber?",
+        [],
+        { GEMINI_API_KEY: "test-key" },
+        { history: [{ u: "yo", a: "Hello, Dab Man here." }] },
+      );
+      expect(res).toEqual({ kind: "chat", reply: "Swab it warm with iso, man." });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

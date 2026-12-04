@@ -249,6 +249,9 @@ export function VoiceScreen() {
         addAi(intent.message);
         break;
       }
+      case "chat":
+        addAi(intent.reply);
+        break;
       default:
         addAi("Try saying 'start live rosin', 'heat to 505 for 50 seconds', 'check battery', 'boost', or 'stop'.");
     }

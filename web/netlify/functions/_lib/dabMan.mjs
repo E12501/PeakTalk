@@ -68,7 +68,7 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
   if (!lower) return { kind: "help" };
 
   // Confirm / Cancel
-  if (/^(1|yes|yeah|yep|yup|confirm|confirmed|go|go ahead|do it|start it|send it|ok|okay)\b/.test(lower)) {
+  if (/^(1|yes|yeah|yep|yup|confirm|confirmed|go|go ahead|do it|start it|send it|ok|okay|for sure|hell yeah|let'?s do it)\b/.test(lower)) {
     return { kind: "confirm" };
   }
   if (/^(2|no|nope|nah|cancel|nevermind|never mind|abort ask)\b/.test(lower)) {
@@ -103,7 +103,7 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
   // Status / Battery / Temperature
   if (
     /\b(status|battery|charge|how hot|temp|temperature|is it ready|ready yet|check rig|check my)\b/.test(lower) &&
-    !/\b(start|heat|run|dab|set|make|fire|preheat)\b/.test(lower)
+    !/\b(start|heat|run|dab|set|make|fire|preheat|difference|compare|why|how do|what is|explain)\b/.test(lower)
   ) {
     return { kind: "status" };
   }
@@ -116,13 +116,12 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
       return {
         kind: "startProfile",
         profile: p,
-        reason: `Selected your "${p.name}" profile.`,
+        reason: `Loading up your ${p.name} profile.`,
       };
     }
   }
 
   // Explicit temperature & optional duration
-  // e.g. "heat to 505 for 50 seconds", "start 490 degrees", "260c for 45s"
   const tempMatch = lower.match(/\b(\d{3})\s*(?:°|deg|degrees|f|fahrenheit|c|celsius)?\b/);
   const secMatch = lower.match(/\b(\d{2,3})\s*(?:s|sec|secs|second|seconds)\b/);
   const minMatch = lower.match(/\b([1-3])\s*(?:m|min|mins|minute|minutes)\b/);
@@ -145,14 +144,19 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
         fahrenheit,
         seconds,
         label: `${fahrenheit}°F`,
-        reason: `Custom temperature ${fahrenheit}°F for ${seconds} seconds.`,
+        reason: `Dialing in ${fahrenheit} degrees for ${seconds} seconds.`,
       };
     }
   }
 
+  // Let Gemini handle open-ended explanations/comparisons directly when available.
+  if (/\b(difference|compare|versus|vs|why|explain|how do|how to)\b/.test(lower)) {
+    return { kind: "help" };
+  }
+
   // Dab Man concentrate & style matching
   const isQuestionOnly =
-    /\b(what|which|recommend|suggest|should i|best temp|advice)\b/.test(lower) &&
+    /\b(what|which|recommend|suggest|should i|best temp|advice|tell me)\b/.test(lower) &&
     !/^\s*(please\s+)?(start|heat|fire|preheat|pack)\b/.test(lower);
 
   for (const item of CONCENTRATE_SUGGESTIONS) {
@@ -188,7 +192,7 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
   }
 
   // Generic "start a dab" / "heat up"
-  if (/\b(start|dab|heat|preheat|fire up|session|rip)\b/.test(lower)) {
+  if (/^\s*(please\s+)?(start|dab|heat|preheat|fire up|session|rip)\b/.test(lower) || /\b(start a dab|heat up|fire it up|start dabbing)\b/.test(lower)) {
     const fallback = availableProfiles.find((p) => /balanced/i.test(p.name)) ?? availableProfiles[1] ?? availableProfiles[0];
     if (fallback) {
       return {
@@ -210,32 +214,55 @@ export function parseVoiceCommand(rawText, availableProfiles = []) {
 }
 
 /**
- * Optional free-tier LLM fallback (Gemini Flash or Groq) when deterministic parsing
- * gets a freeform/unrecognized phrase. Falls back gracefully with zero cost if no key is set.
+ * Uses Gemini / Groq for open-ended conversation, concentrate advice, troubleshooting,
+ * and natural commands while keeping direct rig controls instant.
  */
-export async function interpretVoiceInput(rawText, availableProfiles = [], env = {}) {
+export async function interpretVoiceInput(rawText, availableProfiles = [], env = {}, context = {}) {
   const deterministic = parseVoiceCommand(rawText, availableProfiles);
-  if (deterministic.kind !== "help") return deterministic;
-
   const geminiKey = env.GEMINI_API_KEY;
   const groqKey = env.GROQ_API_KEY;
+
+  // Direct action commands execute immediately without waiting on an LLM call.
+  const directKinds = new Set(["confirm", "cancel", "stop", "boost", "watch", "stealth", "lantern", "status", "startProfile", "startTemp"]);
+  if (directKinds.has(deterministic.kind)) {
+    return deterministic;
+  }
+
+  // If no LLM key is configured, return deterministic advice/help fallback.
   if (!geminiKey && !groqKey) return deterministic;
 
   const profileSummary = availableProfiles
     .map((p) => `${p.name} (${p.fahrenheit ?? "?"}°F, ${p.seconds ?? "?"}s)`)
     .join(", ");
 
+  const rigLine = context.rigStatus
+    ? `Current Peak Pro: ${context.rigStatus.rigConnected ? "connected" : "disconnected"}, state=${context.rigStatus.state}, bowl=${context.rigStatus.bowl ?? "?"}°F, battery=${context.rigStatus.battery ?? "?"}%.`
+    : "Peak Pro status unknown.";
+
+  const historyLines = Array.isArray(context.history) && context.history.length > 0
+    ? "Recent conversation:\n" +
+      context.history
+        .slice(-4)
+        .map((turn) => `User: ${turn.u}\nDab Man: ${turn.a}`)
+        .join("\n")
+    : "";
+
   const systemPrompt =
-    `You are "The Dab Man", a super chill, laid-back stoner dude who runs the user's Puffco Peak Pro and loves helping people have a good time. ` +
-    `Keep replies friendly, relaxed, and short (1-2 sentences, spoken aloud over a phone call). ` +
-    `Profiles: [${profileSummary || "High Flavor, Balanced Flavor, Strong Vapor, Most Vapor"}]. ` +
-    `Return ONLY valid JSON with one of: ` +
-    `{"kind":"startTemp","fahrenheit":350-630,"seconds":15-180,"reason":"chill short response"} | ` +
-    `{"kind":"advice","fahrenheit":350-630,"seconds":15-180,"message":"chill concentrate suggestion ending by asking if they want to fire it up"} | ` +
-    `{"kind":"status"} | {"kind":"boost"} | {"kind":"stop"} | {"kind":"help"}.`;
+    `You are "The Dab Man", a super chill, warm, laid-back stoner friend who runs the user's Puffco Peak Pro AND can chat about anything — ` +
+    `concentrates, terpenes, Peak Pro care/cleaning, music, movies, snacks, trivia, or just hanging out. ` +
+    `Speak naturally like a real dude on a phone call (use contractions, natural rhythm, no robotic lists or markdown, 1-3 short sentences max). ` +
+    `${rigLine} Saved profiles: [${profileSummary || "High Flavor, Balanced Flavor, Strong Vapor, Most Vapor"}]. ` +
+    `Return ONLY valid JSON matching one of:\n` +
+    `1) {"kind":"chat","reply":"natural spoken answer to any general question, concentrate comparison, troubleshooting, or casual banter"}\n` +
+    `2) {"kind":"advice","fahrenheit":350-630,"seconds":15-180,"label":"short label","message":"chill concentrate temp suggestion ending by asking if they want to fire it up"}\n` +
+    `3) {"kind":"startTemp","fahrenheit":350-630,"seconds":15-180,"reason":"short chill confirmation line"}\n` +
+    `4) {"kind":"startProfile","profileName":"exact saved profile name","reason":"short chill confirmation line"}\n` +
+    `5) {"kind":"status"} | {"kind":"boost"} | {"kind":"stop"}`;
+
+  const userPrompt = [historyLines, `User just said: "${rawText}"`].filter(Boolean).join("\n\n");
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
+  const timer = setTimeout(() => controller.abort(), 3200);
   try {
     let jsonText = "";
     if (geminiKey) {
@@ -245,8 +272,8 @@ export async function interpretVoiceInput(rawText, availableProfiles = [], env =
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: `${systemPrompt}\nUser said: "${rawText}"` }] }],
-          generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
+          contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.7 },
         }),
       });
       if (res.ok) {
@@ -264,10 +291,10 @@ export async function interpretVoiceInput(rawText, availableProfiles = [], env =
         body: JSON.stringify({
           model: "llama-3.1-8b-instant",
           response_format: { type: "json_object" },
-          temperature: 0.2,
+          temperature: 0.7,
           messages: [
             { role: "system", content: systemPrompt },
-            { role: "user", content: rawText },
+            { role: "user", content: userPrompt },
           ],
         }),
       });
@@ -279,6 +306,21 @@ export async function interpretVoiceInput(rawText, availableProfiles = [], env =
 
     if (jsonText) {
       const parsed = JSON.parse(jsonText);
+      if (parsed.kind === "chat" && typeof parsed.reply === "string" && parsed.reply.trim()) {
+        return { kind: "chat", reply: parsed.reply.trim() };
+      }
+      if (parsed.kind === "startProfile" && typeof parsed.profileName === "string") {
+        const match = availableProfiles.find(
+          (p) => p.name.toLowerCase() === parsed.profileName.trim().toLowerCase(),
+        );
+        if (match) {
+          return {
+            kind: "startProfile",
+            profile: match,
+            reason: typeof parsed.reason === "string" ? parsed.reason : `Loading up ${match.name}.`,
+          };
+        }
+      }
       if (parsed.kind === "startTemp" && typeof parsed.fahrenheit === "number") {
         const f = clampFahrenheit(parsed.fahrenheit);
         const s = clampSeconds(typeof parsed.seconds === "number" ? parsed.seconds : 45);
@@ -287,7 +329,7 @@ export async function interpretVoiceInput(rawText, availableProfiles = [], env =
           fahrenheit: f,
           seconds: s,
           label: `${f}°F`,
-          reason: typeof parsed.reason === "string" ? parsed.reason : `AI picked ${f}°F for ${s} seconds.`,
+          reason: typeof parsed.reason === "string" ? parsed.reason : `Dialing in ${f} degrees for ${s} seconds.`,
         };
       }
       if (parsed.kind === "advice" && typeof parsed.fahrenheit === "number") {
@@ -297,8 +339,8 @@ export async function interpretVoiceInput(rawText, availableProfiles = [], env =
           kind: "advice",
           fahrenheit: f,
           seconds: s,
-          label: `${f}°F`,
-          message: typeof parsed.message === "string" ? parsed.message : `Try ${f}°F for ${s} seconds. Want to start it?`,
+          label: typeof parsed.label === "string" ? parsed.label : `${f}°F`,
+          message: typeof parsed.message === "string" ? parsed.message : `Try ${f} degrees for ${s} seconds. Wanna fire it up?`,
         };
       }
       if (parsed.kind === "status" || parsed.kind === "boost" || parsed.kind === "stop") {
@@ -328,7 +370,6 @@ export function checkPinInText(rawText, expectedPin) {
       cleaned: String(rawText).replace(re, " ").replace(/\b(pin|code|passphrase)\b/gi, " ").replace(/\s+/g, " ").trim(),
     };
   }
-  // Also allow spaced digits ("4 2 0 9" matching "4209")
   const digitsOnly = lower.replace(/[^a-z0-9]/g, "");
   if (digitsOnly.includes(pin.replace(/[^a-z0-9]/g, ""))) {
     return { matched: true, cleaned: rawText };

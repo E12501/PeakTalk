@@ -1,4 +1,4 @@
-import type { RemoteProfile } from "../../../src/remote/remoteLink";
+import type { RemoteProfile, RemoteReply } from "../../../src/remote/remoteLink";
 
 export type VoiceIntent =
   | { kind: "confirm" }
@@ -12,7 +12,13 @@ export type VoiceIntent =
   | { kind: "startProfile"; profile: RemoteProfile; reason?: string }
   | { kind: "startTemp"; fahrenheit: number; seconds: number; label: string; reason: string }
   | { kind: "advice"; fahrenheit: number; seconds: number; label: string; message: string }
+  | { kind: "chat"; reply: string }
   | { kind: "help" };
+
+export interface VoiceContext {
+  history?: { u: string; a: string }[];
+  rigStatus?: RemoteReply | null;
+}
 
 export function clampFahrenheit(f: number): number;
 export function clampSeconds(s: number): number;
@@ -21,5 +27,6 @@ export function interpretVoiceInput(
   rawText: string,
   availableProfiles?: RemoteProfile[],
   env?: Record<string, string | undefined>,
+  context?: VoiceContext,
 ): Promise<VoiceIntent>;
 export function checkPinInText(rawText: string, expectedPin?: string): { matched: boolean; cleaned: string };
